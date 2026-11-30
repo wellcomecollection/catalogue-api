@@ -22,14 +22,15 @@ permissions:
   contents: read
   id-token: write
 
-# Lambda rejects concurrent code updates, so serialise deploys.
-concurrency:
-  group: items-v3-deploy
-  cancel-in-progress: false
-
 jobs:
   deploy-items-v3-lambda:
     runs-on: ubuntu-latest
+    # Lambda rejects concurrent code updates, so serialise deploys. One group
+    # per function, not one for the workflow: a production job waiting for its
+    # approval would otherwise hold back the next stage deploy.
+    concurrency:
+      group: items-v3-deploy-stage
+      cancel-in-progress: false
     # Deploys only from main. Pull requests never reach here, so there is no
     # need to guard on the role secret existing.
     if: github.ref == 'refs/heads/main'
@@ -44,6 +45,28 @@ jobs:
       - uses: wellcomecollection/.github/.github/actions/deploy-lambda-image@main
         with:
           lambda_name: items-v3-api-stage
+          registry: 756629837203.dkr.ecr.eu-west-1.amazonaws.com/uk.ac.wellcome
+          image_name: items_v3
+          deploy_tag: ${{ inputs.deploy_tag }}
+          role_to_assume: ${{ secrets.ITEMS_V3_CI_ROLE_ARN }}
+
+  deploy-items-v3-lambda-prod:
+    runs-on: ubuntu-latest
+    # Prod follows a stage deploy that worked, never on its own.
+    needs: [deploy-items-v3-lambda]
+    if: github.ref == 'refs/heads/main'
+    concurrency:
+      group: items-v3-deploy-prod
+      cancel-in-progress: false
+    # Requires a review from the team, set with the environment in
+    # terraform/github.
+    environment:
+      name: items-v3-prod
+      url: https://api.wellcomecollection.org/catalogue/management/items-v3/manifest
+    steps:
+      - uses: wellcomecollection/.github/.github/actions/deploy-lambda-image@main
+        with:
+          lambda_name: items-v3-api-prod
           registry: 756629837203.dkr.ecr.eu-west-1.amazonaws.com/uk.ac.wellcome
           image_name: items_v3
           deploy_tag: ${{ inputs.deploy_tag }}

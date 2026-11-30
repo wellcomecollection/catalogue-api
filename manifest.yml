@@ -237,8 +237,8 @@ spec:
       github:
         task: deploy
 ---
-# The replacement for catalogue-api-items, reading FOLIO. A skeleton on stage
-# only until the v3 path is agreed for production (platform#6932).
+# The replacement for catalogue-api-items, reading FOLIO. A skeleton until
+# the rest of platform#6932 is built, and not yet called by the website.
 apiVersion: backplane/v1
 kind: Component
 metadata:
@@ -260,8 +260,18 @@ spec:
       tier: staging
       checkpoints:
         - url: https://api-stage.wellcomecollection.org/catalogue/management/items-v3/manifest
-      # Its deploy job has its own GitHub environment, since identifiers
-      # deploys to "stage" with the same task
+      # Its deploy jobs have their own GitHub environments, since identifiers
+      # deploys to "stage" and "prod" with the same task
       github:
         environment: items-v3-stage
+        task: deploy
+    - name: prod
+      tier: production
+      promotesFrom: stage
+      # Working hours waiting on stage before a nudge, since the prod gate is manual
+      overdue: 2h
+      checkpoints:
+        - url: https://api.wellcomecollection.org/catalogue/management/items-v3/manifest
+      github:
+        environment: items-v3-prod
         task: deploy
