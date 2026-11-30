@@ -23,7 +23,7 @@ RUN uv export --locked --no-default-groups --no-emit-project -o requirements.txt
 # modules, so the contents of src/ go directly into the task root.
 COPY src/ ${LAMBDA_TASK_ROOT}
 
-# The commit this image was built from, for the deploy tracker's manifest: a
+# The commit this image was built from, for the manifest Backplane reads: a
 # running container has no repository to ask. Declared last because the value
 # changes every build, and anything after it would be rebuilt every time. A
 # plain `docker build` without the argument leaves it empty rather than failing.
