@@ -1,6 +1,7 @@
 # Keeps every image a deployment can reference (env.* and latest tags), then only the newest 10 others,
-# so Amazon Inspector scans what we run rather than years of CI builds. The identifiers Lambdas resolve a
-# commit tag at deploy, which the newest 10 cover.
+# so Amazon Inspector scans what we run rather than years of CI builds. The identifiers and items v3
+# Lambdas are deployed by commit tag, and their deploy jobs move env.stage and env.prod to the image
+# each function runs, since Lambda fetches it again from time to time.
 locals {
   ecr_lifecycle_policy = jsonencode({
     rules = [
