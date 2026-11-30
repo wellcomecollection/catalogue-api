@@ -19,7 +19,6 @@ metadata:
   annotations:
     github.com/project-slug: wellcomecollection/catalogue-api
     backstage.io/source-location: url:https://github.com/wellcomecollection/catalogue-api/tree/main/search/
-    wellcomecollection.org/deploy-tracker: .deploy-tracker.yml#search
     backplane/dora-paths: search, common
   links:
     - title: Runbook
@@ -29,6 +28,9 @@ spec:
   lifecycle: production
   owner: team:default/digital-platform
   system: system:catalogue-api
+  dependsOn:
+    - resource:catalogue-pipeline-elasticsearch
+    - resource:api-wellcomecollection-org-cloudfront
   environments:
     - name: stage
       tier: staging
@@ -55,11 +57,6 @@ spec:
         source: cloudwatch
         good: "Count - 5XXError"
         total: "Count"
-  # Removed at this repo's cutover from deploy-tracker, which labels and comments on PRs until then
-  notifications:
-    deployments:
-      labels: false
-      prComments: false
 ---
 apiVersion: backplane/v1
 kind: Component
@@ -69,7 +66,6 @@ metadata:
   annotations:
     github.com/project-slug: wellcomecollection/catalogue-api
     backstage.io/source-location: url:https://github.com/wellcomecollection/catalogue-api/tree/main/items/
-    wellcomecollection.org/deploy-tracker: .deploy-tracker.yml#items
     backplane/dora-paths: items, common
   links:
     - title: Runbook
@@ -79,6 +75,16 @@ spec:
   lifecycle: production
   owner: team:default/digital-platform
   system: system:catalogue-api
+  dependsOn:
+    - ref: component:catalogue-api-search
+      description: Work lookup
+    - ref: component:content-api
+      criticality: soft
+      description: Venue opening times
+    - ref: resource:sierra
+      criticality: soft
+      description: Live availability; falls back to indexed availability
+    - resource:api-wellcomecollection-org-cloudfront
   environments:
     - name: stage
       tier: staging
@@ -95,11 +101,6 @@ spec:
         - url: https://api.wellcomecollection.org/catalogue/management/items/manifest
       github:
         task: "deploy:weco"
-  # Removed at this repo's cutover from deploy-tracker, which labels and comments on PRs until then
-  notifications:
-    deployments:
-      labels: false
-      prComments: false
 ---
 apiVersion: backplane/v1
 kind: Component
@@ -109,13 +110,15 @@ metadata:
   annotations:
     github.com/project-slug: wellcomecollection/catalogue-api
     backstage.io/source-location: url:https://github.com/wellcomecollection/catalogue-api/tree/main/concepts/
-    wellcomecollection.org/deploy-tracker: .deploy-tracker.yml#concepts
     backplane/dora-paths: concepts, common
 spec:
   type: service
   lifecycle: production
   owner: team:default/digital-platform
   system: system:catalogue-api
+  dependsOn:
+    - resource:catalogue-pipeline-elasticsearch
+    - resource:api-wellcomecollection-org-cloudfront
   environments:
     - name: stage
       tier: staging
@@ -132,11 +135,6 @@ spec:
         - url: https://api.wellcomecollection.org/catalogue/management/concepts/manifest
       github:
         task: "deploy:weco"
-  # Removed at this repo's cutover from deploy-tracker, which labels and comments on PRs until then
-  notifications:
-    deployments:
-      labels: false
-      prComments: false
 ---
 # Deployed from here but fronted by the identity account's gateway, so its
 # version endpoint is not reachable and it has no checkpoint.
@@ -148,7 +146,6 @@ metadata:
   annotations:
     github.com/project-slug: wellcomecollection/catalogue-api
     backstage.io/source-location: url:https://github.com/wellcomecollection/catalogue-api/tree/main/requests/
-    wellcomecollection.org/deploy-tracker: .deploy-tracker.yml
     backplane/dora-paths: requests, common
   links:
     - title: Runbook
@@ -158,6 +155,12 @@ spec:
   lifecycle: production
   owner: team:default/digital-platform
   system: system:catalogue-api
+  dependsOn:
+    - ref: component:catalogue-api-search
+      description: Item lookup
+    - ref: resource:sierra
+      description: Places and lists holds
+    - resource:api-wellcomecollection-org-cloudfront
   environments:
     - name: stage
       tier: staging
@@ -170,11 +173,6 @@ spec:
       overdue: 2h
       github:
         task: "deploy:weco"
-  # Removed at this repo's cutover from deploy-tracker, which labels and comments on PRs until then
-  notifications:
-    deployments:
-      labels: false
-      prComments: false
 ---
 # A queue worker with no HTTP surface, so nothing to check. Deployed by the prod
 # build alone.
@@ -186,23 +184,24 @@ metadata:
   annotations:
     github.com/project-slug: wellcomecollection/catalogue-api
     backstage.io/source-location: url:https://github.com/wellcomecollection/catalogue-api/tree/main/snapshots/snapshot_generator/
-    wellcomecollection.org/deploy-tracker: .deploy-tracker.yml
     backplane/dora-paths: snapshots/snapshot_generator, common
 spec:
   type: service
   lifecycle: production
   owner: team:default/digital-platform
   system: system:catalogue-api
+  dependsOn:
+    - ref: component:catalogue-api-search
+      description: Reads the index config from /_elasticConfig
+    - resource:catalogue-pipeline-elasticsearch
+    - ref: resource:reporting-elasticsearch
+      criticality: soft
+    - resource:api-wellcomecollection-org-cloudfront
   environments:
     - name: prod
       tier: production
       github:
         task: "deploy:weco"
-  # Removed at this repo's cutover from deploy-tracker, which labels and comments on PRs until then
-  notifications:
-    deployments:
-      labels: false
-      prComments: false
 ---
 apiVersion: backplane/v1
 kind: Component
@@ -212,13 +211,15 @@ metadata:
   annotations:
     github.com/project-slug: wellcomecollection/catalogue-api
     backstage.io/source-location: url:https://github.com/wellcomecollection/catalogue-api/tree/main/identifiers/
-    wellcomecollection.org/deploy-tracker: identifiers/.deploy-tracker.yml#identifiers
     backplane/dora-paths: identifiers
 spec:
   type: service
   lifecycle: production
   owner: team:default/digital-platform
   system: system:catalogue-api
+  dependsOn:
+    - resource:catalogue-pipeline-id-registry
+    - resource:api-wellcomecollection-org-cloudfront
   environments:
     - name: stage
       tier: staging
@@ -235,11 +236,6 @@ spec:
         - url: https://identifiers.api-prod.wellcomecollection.org/management/manifest
       github:
         task: deploy
-  # Removed at this repo's cutover from deploy-tracker, which labels and comments on PRs until then
-  notifications:
-    deployments:
-      labels: false
-      prComments: false
 ---
 # The replacement for catalogue-api-items, reading FOLIO. A skeleton on stage
 # only until the v3 path is agreed for production (platform#6932).
@@ -269,8 +265,3 @@ spec:
       github:
         environment: items-v3-stage
         task: deploy
-  # Removed at this repo's cutover from deploy-tracker, which labels and comments on PRs until then
-  notifications:
-    deployments:
-      labels: false
-      prComments: false
