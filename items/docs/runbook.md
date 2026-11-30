@@ -19,7 +19,7 @@ Two services, both built and deployed from this repository and both backed by Si
 
 [How users request items](../../docs/requesting_flow.md) has the sequence diagram, and [What happens when you request an item?](https://github.com/wellcomecollection/wellcomecollection.org/blob/main/docs/item-requesting.md) explains the access rules and what library staff do with a request.
 
-The move from Sierra to FOLIO has not reached production. The FOLIO items service exists only as a contract in [items_v3](../../items_v3/README.md), and the FOLIO identity API runs in dev and stage only. Rewrite this runbook when the website switches over ([platform#6637](https://github.com/wellcomecollection/platform/issues/6637), [platform#6638](https://github.com/wellcomecollection/platform/issues/6638)).
+The move from Sierra to FOLIO has not reached production. The FOLIO items service in [items_v3](../../items_v3/README.md) is deployed as a skeleton that the website does not call, and the FOLIO identity API runs in dev and stage only. Rewrite this runbook when the website switches over ([platform#6637](https://github.com/wellcomecollection/platform/issues/6637), [platform#6638](https://github.com/wellcomecollection/platform/issues/6638)).
 
 ## How to tell it is broken
 

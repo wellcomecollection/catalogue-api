@@ -1,5 +1,7 @@
 # Digest-pinned. terraform-aws-lambda ignores image_uri changes, so this only
 # sets the image the Lambda is created with; the deploy workflow moves it after.
+# Each Lambda starts on the newest image, prod included, without the review
+# that later production deploys need.
 data "aws_ecr_image" "items_v3" {
   repository_name = "uk.ac.wellcome/items_v3"
   most_recent     = true

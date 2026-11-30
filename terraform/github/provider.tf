@@ -15,7 +15,8 @@ provider "aws" {
 # Secrets: read and write. gha_secret.tf creates a repository secret, so the
 # organization Secrets permission is not the one needed. Also set
 # Administration: read and write, which gha_role_items_v3.tf needs to create
-# an environment and its branch policy.
+# an environment and its branch policy. Under Organization permissions, set
+# Members: read, which it needs to look up the reviewing team.
 # and export TF_VAR_github_token=<your-token-here> before applying the tf
 provider "github" {
   owner = "wellcomecollection"
