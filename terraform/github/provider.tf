@@ -7,13 +7,16 @@ provider "aws" {
 }
 
 # Configure the GitHub Provider
-# Create a fine-grained personal access token in Github:
+# run_terraform.sh takes the token from the gh CLI when none is exported.
+# To use a narrower one, create a fine-grained personal access token in Github:
 # Go to your Github account > Settings > Developer settings > PAT > Fine-grained tokens
 # Give it a name, description and a short (7 days) expiration
 # Under Repository permissions, give it access to catalogue-api and set
 # Secrets: read and write. gha_secret.tf creates a repository secret, so the
-# organization Secrets permission is not the one needed.
-# export TF_VAR_github_token=<your-token-here> before applying the tf
+# organization Secrets permission is not the one needed. Also set
+# Administration: read and write, which gha_role_items_v3.tf needs to create
+# an environment and its branch policy.
+# and export TF_VAR_github_token=<your-token-here> before applying the tf
 provider "github" {
   owner = "wellcomecollection"
   token = var.github_token
