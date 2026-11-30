@@ -1,8 +1,9 @@
-"""Service wiring: the FOLIO client, built from the environment and SSM.
+"""Service wiring: the FOLIO and catalogue API clients, built from the environment.
 
-Follows the identity API's v2 FOLIO settings (``OKAPI_URL``, ``OKAPI_TENANT``,
+FOLIO follows the identity API's v2 settings (``OKAPI_URL``, ``OKAPI_TENANT``,
 ``OKAPI_SECRET_PARAM``), where the parameter is a SecureString holding
-``{"username": ..., "password": ...}``.
+``{"username": ..., "password": ...}``. The catalogue API is ``CATALOGUE_API_URL``,
+with ``CATALOGUE_API_ELASTIC_CLUSTER`` naming its preview cluster until cutover.
 """
 
 import json
@@ -11,11 +12,13 @@ from collections.abc import Callable
 from functools import cache
 from typing import Any
 
+from catalogue_api import CatalogueApiClient
 from folio_client import FolioClient
 from folio_client.client import CredentialsProvider
 
-# Provisional per-call timeout; the budget and retries are platform#6656.
+# Provisional per-call timeouts; the budget and retries are platform#6656.
 FOLIO_TIMEOUT_SECONDS = 5
+CATALOGUE_API_TIMEOUT_SECONDS = 5
 
 
 def ssm_credentials(
@@ -48,4 +51,13 @@ def folio_client() -> FolioClient:
         tenant=os.environ["OKAPI_TENANT"],
         credentials_provider=ssm_credentials(os.environ["OKAPI_SECRET_PARAM"]),
         timeout=FOLIO_TIMEOUT_SECONDS,
+    )
+
+
+@cache
+def catalogue_api_client() -> CatalogueApiClient:
+    return CatalogueApiClient(
+        base_url=os.environ["CATALOGUE_API_URL"],
+        elastic_cluster=os.environ.get("CATALOGUE_API_ELASTIC_CLUSTER") or None,
+        timeout=CATALOGUE_API_TIMEOUT_SECONDS,
     )

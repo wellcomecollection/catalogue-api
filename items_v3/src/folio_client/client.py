@@ -29,6 +29,22 @@ def _cql_string(value: str) -> str:
     return f'"{escaped}"'
 
 
+def _parse_json(raw: str) -> Any:
+    """A JSON body, or a list when it is several objects back to back, as
+    items-and-holdings streams one per instance. Empty is ``{}``."""
+    decoder = json.JSONDecoder()
+    values, idx = [], 0
+    while idx < len(raw):
+        if raw[idx].isspace():
+            idx += 1
+            continue
+        value, idx = decoder.raw_decode(raw, idx)
+        values.append(value)
+    if not values:
+        return {}
+    return values[0] if len(values) == 1 else values
+
+
 class FolioError(RuntimeError):
     """A non-2xx Folio response (or a transport/login failure)."""
 
@@ -115,8 +131,7 @@ class FolioClient:
             ) as resp:
                 raw = resp.read().decode()
                 # Many OKAPI writes (e.g. PUT /users/{id}) return 204 with no body.
-                parsed = json.loads(raw) if raw else {}
-                return resp.status, parsed, resp.headers
+                return resp.status, _parse_json(raw), resp.headers
         except urllib.error.HTTPError as e:
             detail = e.read().decode(errors="replace")
             try:
@@ -149,28 +164,29 @@ class FolioClient:
 
     # --- mod-inventory-storage (items for an instance) ---
 
-    def items_and_holdings(self, instance_id: str) -> dict | None:
-        """An instance's ``{"instanceId", "holdings": [...], "items": [...]}`` record
-        from ``inventory-hierarchy/items-and-holdings``, in one call and unpaged, as
-        the catalogue pipeline reads it. None when FOLIO has no such instance.
+    def items_and_holdings(self, instance_ids: list[str]) -> list[dict]:
+        """Each instance's ``{"instanceId", "holdings": [...], "items": [...]}``
+        record from ``inventory-hierarchy/items-and-holdings``, in one call and
+        unpaged, as the catalogue pipeline reads it. Instances FOLIO doesn't know
+        are left out.
 
         Suppressed records are included: the service has to see an item that was
         suppressed after the last indexing run.
         """
+        if not instance_ids:
+            return []
         status, data = self.request(
             "POST",
             "/inventory-hierarchy/items-and-holdings",
-            {"instanceIds": [instance_id], "skipSuppressedFromDiscoveryRecords": False},
+            {"instanceIds": instance_ids, "skipSuppressedFromDiscoveryRecords": False},
         )
         if status != 200:
             raise FolioError(f"items-and-holdings failed ({status})", status, data)
-        # One record per instance, streamed as bare JSON objects; an unknown
-        # instance gives an empty body, which _raw parses as {}.
         records = data if isinstance(data, list) else [data]
-        for record in records:
-            if isinstance(record, dict) and record.get("instanceId") == instance_id:
-                return record
-        return None
+        wanted = set(instance_ids)
+        return [
+            r for r in records if isinstance(r, dict) and r.get("instanceId") in wanted
+        ]
 
     # --- mod-circulation (open requests on items) ---
 

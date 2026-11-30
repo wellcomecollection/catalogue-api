@@ -22,23 +22,24 @@ will move from one to the other by changing that segment
 It is served at `api.wellcomecollection.org` and
 `api-stage.wellcomecollection.org`.
 
-Three paths run in parallel:
+Two paths run in parallel:
 
-- **The index path** reads the work and its items from the index. This is
-  the data the response is built from.
 - **The availability path** makes three calls, each needing the one before
-  it. FOLIO only answers to its own ids, so the first translates the canonical
-  work id into FOLIO's id for the instance. The second asks FOLIO for the
-  current state of the items on that instance: status, location and whether
-  each is suppressed. The third asks for the open requests against those
-  items, which is how the service learns that someone else holds an item.
-  How the first call is made is discussed below.
+  it. The first reads the work and all its items, physical and digital, from
+  the catalogue API, as v2 does. This is the data the response is built from,
+  and it carries the FOLIO ids the next two calls need: a `folio-instance` identifier
+  on the work and a `folio-item` identifier on each item FOLIO holds. The
+  second asks FOLIO for the current state of the items on those instances:
+  status, location and whether each is suppressed. The third asks for the
+  open requests against those items, which is how the service learns that
+  someone else holds an item. A work with no `folio-instance` identifier
+  makes no FOLIO calls.
 - **The opening times path** reads the opening times of the library and of
   deep store from the Content API, in one call, as v2 does. The call does
   not depend on the work, so it can start immediately. v2 makes it after the
   Sierra response.
 
-When all three have finished, the service combines them. Stale items take
+When both have finished, the service combines them. Stale items take
 their access condition from FOLIO. An item is stale if the index says a
 reader could request it, or that it is temporarily unavailable for a reason
 other than conservation or digitisation, or if it has a location but no
@@ -60,11 +61,11 @@ The response takes as long as the slowest path, not the sum of all the calls.
 
 ## When an upstream fails
 
-The index is the one dependency the response cannot do without. If it cannot
-be read, the request fails with a `500`, as it does in v2. Every other
+The work is the one thing the response cannot do without. If the catalogue
+API cannot return it, the request fails with a `500`, as it does in v2. Every other
 upstream degrades in a set way.
 
-**FOLIO, or the lookup that finds FOLIO ids.** If either fails, the service
+**FOLIO.** If either FOLIO call fails, the service
 returns the items as indexed, with the access conditions from the last
 indexing run and no `availableDates`, and sets `Cache-Control: no-store`.
 The body has the same shape as a full response, so the page still renders.
@@ -77,13 +78,13 @@ The client cannot tell a degraded response from a full one, so the service
 must make it visible. It logs a warning with the work id and the upstream
 that failed, and counts degraded responses in a metric separate from
 successful refreshes, with the failed upstream as a dimension. An outage
-should be visible on a dashboard, and the two causes should be distinguishable.
+should be visible on a dashboard.
 
 **The Content API.** If opening times cannot be read, no item carries
 `availableDates`. The access conditions are still current, so the response
 is cached as normal.
 
-A `500` therefore means the index could not be read or the service itself
+A `500` therefore means the work could not be read or the service itself
 failed.
 
 ## Caching
@@ -108,22 +109,21 @@ API Gateway stops waiting after 29 seconds, and a request cut off there is a
 failure, not a degraded response. The service must give up on its upstreams
 before then and answer with what it has.
 
-One deadline covers all three paths, since they run in parallel and there is
+One deadline covers both paths, since they run in parallel and there is
 no point in abandoning one while still waiting for another. Provisionally it
 is 5 seconds. When it passes, the service builds the response from whatever
 has arrived: items whose availability has not come back keep their indexed
 access conditions without `availableDates` and the response carries
 `no-store`, opening times that have not come back leave every item without
-`availableDates`, and an index read that has not come back fails the request
+`availableDates`, and a work that has not come back fails the request
 with a `500`. The Lambda's own timeout must be a little longer than the
 deadline, or the function is terminated before it can answer.
 
-The figure is provisional. The three calls on the availability path were
-measured from a laptop. The Identifiers API runs in `eu-west-1`, so a Lambda
-there will reach it faster:
+The figure is provisional. The calls on the availability path were measured
+from a laptop:
 
-- Identifiers API: ten warm lookups had a median of about 160 ms, and cold
-  starts took between one and three seconds.
+- Catalogue API: a work took roughly 130 ms. A Lambda in `eu-west-1` should
+  get it faster, but that has not been measured.
 - FOLIO items: fifteen `items-and-holdings` lookups for single instances
   had a median of about 95 ms, between 79 and 157 ms, and a call for eight
   instances cost the same as a call for one.
@@ -131,8 +131,8 @@ there will reach it faster:
   95 ms, between 78 and 165 ms, and a call for five items took 127 ms. The
   cost is per call, not per item.
 
-A warm request on the availability path therefore costs about 350 ms, and a
-cold Identifiers API start is the one thing the deadline has to absorb.
+A warm request on the availability path therefore costs about 320 ms. A
+cold start adds the secret reads and a FOLIO login.
 
 ## Assumptions
 
@@ -159,36 +159,63 @@ cold Identifiers API start is the one thing the deadline has to absorb.
 
 ## Where the FOLIO ids come from
 
-This document assumes the service asks the Identifiers API for the FOLIO
-instance id of the work, which is the design recorded in the planning
-repository. The alternative is to read the ids from the index: the FOLIO
-pipeline writes a `folio-instance` identifier on each work and a `folio-item`
-identifier on each item. This option has not been considered yet.
+The work the catalogue API returns with `include=identifiers,items` carries
+them, so there is no separate lookup to fail. The FOLIO pipeline writes a
+`folio-instance` identifier on each work and a `folio-item` identifier on each
+item. A merged work carries the identifiers of every record merged into it, so
+it can have several `folio-instance` identifiers. One `items-and-holdings` call
+covers them all. Usually that is a physical bib and its e-bib, the Sierra
+record for the digitised copy, and the e-bib's instance has no holdings or
+items: on `a2239muq`, instance `3bbf5972-492e-5ac2-ae0e-eb5550941d4f` was empty
+in the pipeline's inventory store on 2026-11-10.
 
-Reading from the index is likely faster and removes a dependency. The
-availability path then starts after the index read instead of beside it, but
-the parallel design only wins if the Identifiers API answers faster than the
-index does, and the measurements above show that it does not: a warm lookup
-takes about 160 ms against roughly 130 ms for a work from the catalogue API,
-and a cold start takes seconds. It also removes one of the two failure
-cases: there is no lookup to fail, and a work without FOLIO identifiers has
-nothing to refresh, so the only upstream that can fail on the availability
-path is FOLIO itself.
+Only the items the catalogue has are refreshed. An item FOLIO has gained since
+the last indexing run is left out, since the check never adds an item, and its
+state is not fetched.
 
-Asking the Identifiers API keeps the two FOLIO services consistent. The
-requesting service will resolve item ids through it
-([platform#6633](https://github.com/wellcomecollection/platform/issues/6633)),
-so the items service would resolve work ids the same way.
+The service reads the work through the catalogue API, as v2 does, rather than
+from the works index directly. The data is the same, since the API serves
+the index's document, and the API moves to each new pipeline without any change
+here. A direct read would need its own index name, secrets and API key, kept in
+step with the catalogue API at every pipeline change, and the Lambda is not in
+the VPC that reaches the cluster's private endpoint. The cost is one more hop
+and a dependency on the search service.
 
-The contract is the same either way. The degradation rules above treat the
-lookup and FOLIO as one chain, so a failure in either gives the same response.
+Until the FOLIO cutover, FOLIO works are only in the `2026-10-20` pipeline,
+which the catalogue API previews as `folio-testing`. Stage passes
+`elasticCluster=folio-testing` until then.
+
+## A work's items
+
+`work_items` in `src/items.py` is the availability path
+([platform#6653](https://github.com/wellcomecollection/platform/issues/6653)).
+It returns every item on the work, in catalogue order, and the FOLIO state of
+each one with a `folio-item` identifier: its status, whether it is suppressed,
+its effective location and whether another reader holds it, keyed by FOLIO
+item UUID. A work the catalogue API does not return as visible gives `None` and
+makes no FOLIO calls: a `404` or `410`, or a `302` for a merged work, whose
+redirect is not followed. Timeouts, retries and degrading when a call fails are
+[platform#6656](https://github.com/wellcomecollection/platform/issues/6656).
+
+`src/runtime.py` builds the catalogue API client from `CATALOGUE_API_URL` and
+`CATALOGUE_API_ELASTIC_CLUSTER`, the preview cluster to read until cutover.
+Leave the second unset to read the API's default.
+
+`CATALOGUE_API_URL` is the gateway's regional domain,
+`https://catalogue.api-<env>.wellcomecollection.org/catalogue/v2`, not the
+CloudFront host v2 uses. The Lambda and the gateway are both in `eu-west-1`, so
+the call stays in the region instead of going out to an edge location and back,
+and it does not depend on how the distribution caches or routes `/catalogue/*`.
+The edge cache would not help much anyway: a work changes only when the
+pipeline reindexes it, and the request carries `include=identifiers,items`,
+which the website's work pages do not ask for.
 
 ## The FOLIO client
 
 `src/folio_client` is a copy of the prototype client in
 [location-movement-control-docs](https://github.com/wellcomecollection/location-movement-control-docs/tree/main/prototypes/folio-client),
-cut down to the two calls this service makes. `items_and_holdings` reads an
-instance's holdings and items in one call to
+cut down to the two calls this service makes. `items_and_holdings` reads the
+holdings and items of any number of instances in one call to
 `inventory-hierarchy/items-and-holdings`, the endpoint the catalogue pipeline
 indexes from, so the service sees items in the same shape the index was built
 from. It replaces the prototype's `items_for_instance`, which made two calls
@@ -227,7 +254,7 @@ There are two ways round it:
   method as it is, at the cost of one call per batch on large instances.
 
 I think querying by instance is the better option, since it keeps the
-availability path at two calls.
+availability path at two FOLIO calls.
 
 ## What is built so far
 
@@ -236,7 +263,7 @@ items path without reading the index or FOLIO: a malformed work id is a `404`
 and any other is a `500`, so that nothing takes the skeleton's answer for a
 work with no items.
 
-The handler does not call the FOLIO client yet.
+The handler does not call `work_items` yet.
 
 CI builds the image from `lambda.Dockerfile` and publishes it on a merge to
 main, and then deploys it to the `items-v3-api-stage` Lambda. The stage

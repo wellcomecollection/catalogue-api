@@ -1,6 +1,7 @@
 """The FOLIO client against a fake OKAPI: token reuse, refresh, login failure and
 the two calls the availability path makes."""
 
+import json
 import logging
 from typing import Any
 
@@ -45,8 +46,8 @@ def test_reuses_the_token_across_calls(okapi: FakeOkapi) -> None:
     okapi.routes[IAH] = ok(RECORD)
     client = client_for(okapi)
 
-    client.items_and_holdings(INSTANCE)
-    client.items_and_holdings(INSTANCE)
+    client.items_and_holdings([INSTANCE])
+    client.items_and_holdings([INSTANCE])
 
     assert okapi.logins == 1
     assert [c.token for c in okapi.calls_to(IAH)] == ["token-1", "token-1"]
@@ -56,10 +57,10 @@ def test_reuses_the_token_across_calls(okapi: FakeOkapi) -> None:
 def test_refreshes_once_on_401_and_retries(okapi: FakeOkapi) -> None:
     okapi.routes[IAH] = ok(RECORD)
     client = client_for(okapi)
-    client.items_and_holdings(INSTANCE)
+    client.items_and_holdings([INSTANCE])
 
     okapi.valid_tokens.clear()  # the cached token expires
-    assert client.items_and_holdings(INSTANCE) == RECORD
+    assert client.items_and_holdings([INSTANCE]) == [RECORD]
 
     assert okapi.logins == 2
     tokens = [c.token for c in okapi.calls_to(IAH)]
@@ -75,7 +76,7 @@ def test_does_not_retry_a_second_401(okapi: FakeOkapi) -> None:
     client = client_for(okapi)
 
     with pytest.raises(FolioError) as e:
-        client.items_and_holdings(INSTANCE)
+        client.items_and_holdings([INSTANCE])
 
     assert e.value.status == 401
     assert okapi.logins == 2
@@ -87,7 +88,7 @@ def test_failed_login_raises_without_calling_folio(okapi: FakeOkapi) -> None:
     client = client_for(okapi)
 
     with pytest.raises(FolioError) as e:
-        client.items_and_holdings(INSTANCE)
+        client.items_and_holdings([INSTANCE])
 
     assert e.value.status == 422
     assert [c.path for c in okapi.calls] == ["/authn/login"]
@@ -102,9 +103,9 @@ def test_reads_credentials_from_the_provider_once(okapi: FakeOkapi) -> None:
         return "svc", "secret"
 
     client = FolioClient(okapi.url, TENANT, credentials_provider=provider)
-    client.items_and_holdings(INSTANCE)
+    client.items_and_holdings([INSTANCE])
     okapi.valid_tokens.clear()
-    client.items_and_holdings(INSTANCE)
+    client.items_and_holdings([INSTANCE])
 
     assert okapi.logins == 2
     assert len(reads) == 1
@@ -115,9 +116,9 @@ def test_items_and_holdings_is_one_call_including_suppressed(
 ) -> None:
     okapi.routes[IAH] = ok(RECORD)
 
-    record = client_for(okapi).items_and_holdings(INSTANCE)
+    records = client_for(okapi).items_and_holdings([INSTANCE])
 
-    assert record == RECORD
+    assert records == [RECORD]
     [call] = [c for c in okapi.calls if c.path != "/authn/login"]
     assert (call.method, call.path) == ("POST", IAH)
     assert call.body == {
@@ -126,12 +127,34 @@ def test_items_and_holdings_is_one_call_including_suppressed(
     }
 
 
-def test_items_and_holdings_is_none_for_an_unknown_instance(
+def test_items_and_holdings_leaves_out_an_unknown_instance(
     okapi: FakeOkapi,
 ) -> None:
     okapi.routes[IAH] = ok(None)
 
-    assert client_for(okapi).items_and_holdings(INSTANCE) is None
+    assert client_for(okapi).items_and_holdings([INSTANCE]) == []
+
+
+def test_items_and_holdings_reads_several_instances_streamed_back_to_back(
+    okapi: FakeOkapi,
+) -> None:
+    # A merged work carries several instances; FOLIO streams one object each.
+    other_id = "99999999-9999-4999-8999-999999999999"
+    other: dict[str, Any] = {"instanceId": other_id, "items": []}
+    okapi.routes[IAH] = ok((json.dumps(RECORD) + json.dumps(other)).encode())
+
+    records = client_for(okapi).items_and_holdings([INSTANCE, other_id])
+
+    assert records == [RECORD, other]
+    [call] = [c for c in okapi.calls if c.path != "/authn/login"]
+    assert call.body["instanceIds"] == [INSTANCE, other_id]
+
+
+def test_items_and_holdings_with_no_instances_calls_nothing(
+    okapi: FakeOkapi,
+) -> None:
+    assert client_for(okapi).items_and_holdings([]) == []
+    assert okapi.calls == []
 
 
 def test_items_and_holdings_ignores_a_record_for_another_instance(
@@ -140,14 +163,14 @@ def test_items_and_holdings_ignores_a_record_for_another_instance(
     other = "99999999-9999-4999-8999-999999999999"
     okapi.routes[IAH] = ok([{"instanceId": other, "items": []}, RECORD])
 
-    assert client_for(okapi).items_and_holdings(INSTANCE) == RECORD
+    assert client_for(okapi).items_and_holdings([INSTANCE]) == [RECORD]
 
 
 def test_items_and_holdings_raises_on_an_error(okapi: FakeOkapi) -> None:
     okapi.routes[IAH] = lambda *_: (500, {"errors": []}, {})
 
     with pytest.raises(FolioError) as e:
-        client_for(okapi).items_and_holdings(INSTANCE)
+        client_for(okapi).items_and_holdings([INSTANCE])
     assert e.value.status == 500
 
 

@@ -49,8 +49,12 @@ def okapi() -> Iterator[FakeOkapi]:
             pass
 
         def _reply(self, status: int, body: Any, headers: dict[str, str]) -> None:
-            # None sends an empty body, as items-and-holdings does for no match.
-            raw = b"" if body is None else json.dumps(body).encode()
+            # None sends an empty body, as items-and-holdings does for no match;
+            # bytes go as they are, for its back-to-back JSON objects.
+            if isinstance(body, bytes):
+                raw = body
+            else:
+                raw = b"" if body is None else json.dumps(body).encode()
             self.send_response(status)
             self.send_header("content-type", "application/json")
             self.send_header("content-length", str(len(raw)))
@@ -96,6 +100,58 @@ def okapi() -> Iterator[FakeOkapi]:
 
         do_GET = _handle
         do_POST = _handle
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    fake.url = f"http://127.0.0.1:{server.server_address[1]}"
+    thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
+    thread.start()
+    try:
+        yield fake
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@dataclass
+class FakeCatalogueApi:
+    url: str
+    # Work id -> the work as the API returns it.
+    works: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Work id -> a status other than 200, such as 410 or 302.
+    statuses: dict[str, int] = field(default_factory=dict)
+    # Each request's path and parsed query string.
+    requests: list[tuple[str, dict[str, list[str]]]] = field(default_factory=list)
+
+
+@pytest.fixture
+def catalogue_api() -> Iterator[FakeCatalogueApi]:
+    fake = FakeCatalogueApi(url="")
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args: Any) -> None:
+            pass
+
+        def do_GET(self) -> None:
+            parsed = urllib.parse.urlsplit(self.path)
+            fake.requests.append((parsed.path, urllib.parse.parse_qs(parsed.query)))
+            work_id = parsed.path.rsplit("/", 1)[-1]
+            headers: dict[str, str] = {}
+            if work_id in fake.statuses:
+                status, body = fake.statuses[work_id], {"type": "Error"}
+                if status == 302:
+                    headers["location"] = f"{fake.url}/works/target01"
+            elif work_id in fake.works:
+                status, body = 200, fake.works[work_id]
+            else:
+                status, body = 404, {"type": "Error"}
+            raw = json.dumps(body).encode()
+            self.send_response(status)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(raw)))
+            for k, v in headers.items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(raw)
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     fake.url = f"http://127.0.0.1:{server.server_address[1]}"
