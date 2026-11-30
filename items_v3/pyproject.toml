@@ -6,6 +6,7 @@ description = "Items API v3: the items of a work, with availability refreshed fr
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "boto3>=1.43",
+    "structlog>=26.1.0",
 ]
 
 [tool.uv]
@@ -14,6 +15,7 @@ package = true
 [dependency-groups]
 dev = [
     "pytest>=8",
+    "openapi-core>=0.19",
     "ruff",
     "mypy>=1.16",
     "boto3-stubs[ssm]",

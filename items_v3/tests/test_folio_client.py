@@ -189,6 +189,8 @@ def test_logs_paths_without_query_strings(
     client = client_for(okapi)
     client.open_request_item_ids(ITEMS)
     okapi.valid_tokens.clear()
+    # The handler's logging setup puts the root at INFO, so the call above is captured too.
+    caplog.clear()
 
     with caplog.at_level(logging.INFO, logger="folio_client.client"):
         client.open_request_item_ids(ITEMS)
