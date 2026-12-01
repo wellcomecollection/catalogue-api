@@ -162,3 +162,40 @@ def catalogue_api() -> Iterator[FakeCatalogueApi]:
     finally:
         server.shutdown()
         server.server_close()
+
+
+@dataclass
+class FakeContentApi:
+    url: str
+    # The venues response body.
+    body: dict[str, Any] = field(default_factory=dict)
+    requests: list[tuple[str, dict[str, list[str]]]] = field(default_factory=list)
+
+
+@pytest.fixture
+def content_api() -> Iterator[FakeContentApi]:
+    fake = FakeContentApi(url="")
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args: Any) -> None:
+            pass
+
+        def do_GET(self) -> None:
+            parsed = urllib.parse.urlsplit(self.path)
+            fake.requests.append((parsed.path, urllib.parse.parse_qs(parsed.query)))
+            raw = json.dumps(fake.body).encode()
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    fake.url = f"http://127.0.0.1:{server.server_address[1]}"
+    thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
+    thread.start()
+    try:
+        yield fake
+    finally:
+        server.shutdown()
+        server.server_close()

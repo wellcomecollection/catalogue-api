@@ -5,9 +5,10 @@ from typing import Any
 import pytest
 from conftest import TENANT, FakeCatalogueApi, FakeOkapi
 
-from catalogue_api import CatalogueApiClient, WorkGone, WorkNotFound
+from clients.catalogue_api import CatalogueApiClient, WorkGone, WorkNotFound
 from folio_client import FolioClient
-from items import FolioItemState, Items, work_items
+from items import work_items
+from models import FolioItemState, Items
 
 WORK = "a2239muq"
 CLUSTER = "folio-testing"
@@ -72,7 +73,13 @@ def folio_item(item_id: str, *, suppressed: bool = False) -> dict[str, Any]:
         "id": item_id,
         "status": "Available",
         "suppressFromDiscovery": suppressed,
-        "location": {"location": {"code": "sgser", "name": "Closed stores journals"}},
+        "location": {
+            "location": {
+                "code": "sgser",
+                "name": "Closed stores journals",
+                "libraryName": "Closed stores",
+            }
+        },
     }
 
 
@@ -113,7 +120,11 @@ def test_a_merged_work_with_physical_and_digital_items(
 
     result = work_items(WORK, *clients)
 
-    location = {"location_code": "sgser", "location_name": "Closed stores journals"}
+    location = {
+        "location_code": "sgser",
+        "location_name": "Closed stores journals",
+        "library_name": "Closed stores",
+    }
     assert result == Items(
         # Every indexed item, digital included, in catalogue order.
         catalogue_items=MERGED_WORK["items"],
