@@ -25,12 +25,13 @@ permissions:
 jobs:
   deploy-items-v3-lambda:
     runs-on: ubuntu-latest
-    # Lambda rejects concurrent code updates, so serialise deploys. One group
-    # per function, not one for the workflow: a production job waiting for its
-    # approval would otherwise hold back the next stage deploy.
+    # Lambda rejects concurrent code updates, so one deploy per function at a
+    # time, and a newer one takes over. One group per function, not one for
+    # the workflow: a production job waiting for its approval would otherwise
+    # hold back the next stage deploy.
     concurrency:
       group: items-v3-deploy-stage
-      cancel-in-progress: false
+      cancel-in-progress: true
     # Deploys only from main. Pull requests never reach here, so there is no
     # need to guard on the role secret existing.
     if: github.ref == 'refs/heads/main'
@@ -55,9 +56,11 @@ jobs:
     # Prod follows a stage deploy that worked, never on its own.
     needs: [deploy-items-v3-lambda]
     if: github.ref == 'refs/heads/main'
+    # A newer deploy cancels an older one still waiting for its review, so
+    # approving a stale run cannot roll production back.
     concurrency:
       group: items-v3-deploy-prod
-      cancel-in-progress: false
+      cancel-in-progress: true
     # Requires a review from the team, set with the environment in
     # terraform/github.
     environment:
