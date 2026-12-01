@@ -41,3 +41,29 @@ def test_folio_client_is_one_per_container(monkeypatch: pytest.MonkeyPatch) -> N
     assert client.base_url == "https://okapi.test.invalid"
     assert client.timeout == runtime.FOLIO_TIMEOUT_SECONDS
     runtime.folio_client.cache_clear()
+
+
+def test_catalogue_api_client_is_one_per_container(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("CATALOGUE_API_URL", "https://api.test.invalid/catalogue/v2/")
+    monkeypatch.setenv("CATALOGUE_API_ELASTIC_CLUSTER", "folio-testing")
+    runtime.catalogue_api_client.cache_clear()
+
+    client = runtime.catalogue_api_client()
+
+    assert runtime.catalogue_api_client() is client
+    assert client.base_url == "https://api.test.invalid/catalogue/v2"
+    assert client.elastic_cluster == "folio-testing"
+    runtime.catalogue_api_client.cache_clear()
+
+
+def test_an_empty_cluster_setting_means_the_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("CATALOGUE_API_URL", "https://api.test.invalid/catalogue/v2")
+    monkeypatch.setenv("CATALOGUE_API_ELASTIC_CLUSTER", "")
+    runtime.catalogue_api_client.cache_clear()
+
+    assert runtime.catalogue_api_client().elastic_cluster is None
+    runtime.catalogue_api_client.cache_clear()
