@@ -9,4 +9,12 @@ module "lambda" {
   # Above the service's five second request deadline (items_v3/README.md).
   timeout     = 10
   memory_size = 512
+
+  # The handler returns its own 500s, so this fires on crashes, timeouts and
+  # failures to start.
+  error_alarm_topic_arn = var.error_alarm_topic_arn
+  alarm_component       = "catalogue-api-items-v3"
+  alarm_repository      = "wellcomecollection/catalogue-api"
+  # Low while nothing calls the service.
+  alarm_severity = "low"
 }

@@ -248,6 +248,9 @@ metadata:
     github.com/project-slug: wellcomecollection/catalogue-api
     backstage.io/source-location: url:https://github.com/wellcomecollection/catalogue-api/tree/main/items_v3/
     backplane/dora-paths: items_v3
+  links:
+    - title: Runbook
+      url: https://github.com/wellcomecollection/catalogue-api/blob/main/items/docs/runbook.md#items-api-v3-lambda-errors
 spec:
   type: service
   lifecycle: experimental
