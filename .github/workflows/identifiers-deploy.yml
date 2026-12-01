@@ -48,6 +48,9 @@ jobs:
           image_name: identifiers
           deploy_tag: ${{ inputs.deploy_tag }}
           role_to_assume: ${{ secrets.IDENTIFIERS_CI_ROLE_ARN }}
+          # Kept by the ECR lifecycle policy, which would otherwise expire the
+          # image this function runs once ten newer ones exist.
+          env_tag: env.stage
 
   deploy-identifiers-lambda-prod:
     runs-on: ubuntu-latest
@@ -70,3 +73,4 @@ jobs:
           image_name: identifiers
           deploy_tag: ${{ inputs.deploy_tag }}
           role_to_assume: ${{ secrets.IDENTIFIERS_CI_ROLE_ARN }}
+          env_tag: env.prod
