@@ -9,8 +9,19 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-# 404 is an unknown work, 410 a deleted one and 302 a work merged into another.
-_NOT_VISIBLE = {302, 404, 410}
+
+class WorkNotVisible(Exception):
+    def __init__(self, work_id: str):
+        super().__init__(work_id)
+        self.work_id = work_id
+
+
+class WorkNotFound(WorkNotVisible):
+    """The catalogue API doesn't know the work: a 404."""
+
+
+class WorkGone(WorkNotVisible):
+    """The work was deleted (410) or merged into another (302)."""
 
 
 class _NoRedirects(urllib.request.HTTPRedirectHandler):
@@ -30,8 +41,9 @@ class CatalogueApiClient:
         self.timeout = timeout
         self._opener = urllib.request.build_opener(_NoRedirects)
 
-    def visible_work(self, work_id: str) -> dict[str, Any] | None:
-        """The work with its identifiers and items, or None if it isn't visible."""
+    def visible_work(self, work_id: str) -> dict[str, Any]:
+        """The work with its identifiers and items. Raises WorkNotFound or WorkGone
+        so the handler can answer 404 or 410."""
         params = {"include": "identifiers,items"}
         if self.elastic_cluster:
             params["elasticCluster"] = self.elastic_cluster
@@ -46,6 +58,8 @@ class CatalogueApiClient:
                 work: dict[str, Any] = json.loads(resp.read().decode())
                 return work
         except urllib.error.HTTPError as e:
-            if e.code in _NOT_VISIBLE:
-                return None
+            if e.code == 404:
+                raise WorkNotFound(work_id) from e
+            if e.code in (302, 410):
+                raise WorkGone(work_id) from e
             raise

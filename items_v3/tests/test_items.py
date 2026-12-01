@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 from conftest import TENANT, FakeCatalogueApi, FakeOkapi
 
-from catalogue_api import CatalogueApiClient
+from catalogue_api import CatalogueApiClient, WorkGone, WorkNotFound
 from folio_client import FolioClient
 from items import FolioItemState, Items, work_items
 
@@ -163,15 +163,16 @@ def test_a_work_with_no_items(
     assert okapi.calls_to(REQUESTS) == []
 
 
-def test_an_unknown_work_calls_no_folio(
+def test_an_unknown_work_is_not_found_and_calls_no_folio(
     okapi: FakeOkapi, clients: tuple[CatalogueApiClient, FolioClient]
 ) -> None:
-    assert work_items(WORK, *clients) is None
+    with pytest.raises(WorkNotFound):
+        work_items(WORK, *clients)
     assert okapi.calls == []
 
 
 @pytest.mark.parametrize("status", [302, 410])
-def test_a_merged_or_deleted_work_calls_no_folio(
+def test_a_merged_or_deleted_work_is_gone_and_calls_no_folio(
     status: int,
     catalogue_api: FakeCatalogueApi,
     okapi: FakeOkapi,
@@ -180,7 +181,8 @@ def test_a_merged_or_deleted_work_calls_no_folio(
     # A 302 is a merged work: its redirect is not followed.
     catalogue_api.statuses[WORK] = status
 
-    assert work_items(WORK, *clients) is None
+    with pytest.raises(WorkGone):
+        work_items(WORK, *clients)
     assert [path for path, _ in catalogue_api.requests] == [f"/works/{WORK}"]
     assert okapi.calls == []
 

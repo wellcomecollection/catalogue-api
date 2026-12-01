@@ -43,13 +43,11 @@ def _effective_location(item: dict[str, Any]) -> dict[str, Any]:
 
 def work_items(
     work_id: str, catalogue: CatalogueApiClient, folio: FolioClient
-) -> Items | None:
-    """The work's items and the FOLIO state of each one FOLIO holds. None when the
-    work isn't visible in the catalogue. A merged work can carry several FOLIO
-    instances, so they are all fetched together."""
+) -> Items:
+    """The work's items and the FOLIO state of each one FOLIO holds. A work that
+    isn't visible raises before any FOLIO call. A merged work can carry several
+    FOLIO instances, so they are all fetched together."""
     catalogue_work = catalogue.visible_work(work_id)
-    if catalogue_work is None:
-        return None
     catalogue_items: list[dict[str, Any]] = catalogue_work.get("items", [])
 
     # Only items the index has: the refresh never adds an item FOLIO gained since.

@@ -192,9 +192,10 @@ which the catalogue API previews as `folio-testing`. Stage passes
 It returns every item on the work, in catalogue order, and the FOLIO state of
 each one with a `folio-item` identifier: its status, whether it is suppressed,
 its effective location and whether another reader holds it, keyed by FOLIO
-item UUID. A work the catalogue API does not return as visible gives `None` and
-makes no FOLIO calls: a `404` or `410`, or a `302` for a merged work, whose
-redirect is not followed. Timeouts, retries and degrading when a call fails are
+item UUID. A work the catalogue API does not return as visible makes no FOLIO
+calls. A `404` raises `WorkNotFound`, and a `410` or a `302` for a merged work,
+whose redirect is not followed, raises `WorkGone`, so the handler can answer
+`404` or `410` as v2 does. Timeouts, retries and degrading when a call fails are
 [platform#6656](https://github.com/wellcomecollection/platform/issues/6656).
 
 `src/runtime.py` builds the catalogue API client from `CATALOGUE_API_URL` and
@@ -232,11 +233,12 @@ identity API uses. The parameter is a SecureString holding the service
 account's `username` and `password`, read on the first login. The client keeps
 its token for the life of the container and logs in again once on a `401`.
 
-### Open requests on instances with many items
+### Open requests on works with many items
 
 `open_request_item_ids` sends every item id in one GET query string, at about
-51 characters an item. Vert.x, which OKAPI runs on, limits the request line to
-4,096 bytes by default and answers a longer one with a `414`, so an instance
+51 characters an item. It covers every FOLIO item on the work, across all of a
+merged work's instances. Vert.x, which OKAPI runs on, limits the request line
+to 4,096 bytes by default and answers a longer one with a `414`, so a work
 with more than about 75 items would fail on every request. Under the rules
 above, the service would always return a degraded response for those works.
 Instance `64125966-52e5-5a7f-9572-0bd80ea6980e`, a serial, has 61 items and a
@@ -245,13 +247,14 @@ default has not been checked.
 
 There are two ways round it:
 
-- Query by instance, with `instanceId=="<uuid>" and status==Open*`. This is one
-  call however many items the instance has. FOLIO requests have carried
-  `instanceId` since title-level requests were introduced, but that has not
-  been checked against our tenant. It changes the method's input from item ids
-  to an instance id, so it needs a new name, like `items_and_holdings`.
+- Query by the work's instances, with
+  `instanceId==("<a>" or "<b>") and status==Open*`, which is one call however
+  many items the work has. FOLIO requests have carried `instanceId` since
+  title-level requests were introduced, but that has not been checked against
+  our tenant. It changes the method's input from item ids to instance ids, so it
+  needs a new name.
 - Split the item ids into batches of around 50. This keeps the prototype's
-  method as it is, at the cost of one call per batch on large instances.
+  method as it is, at the cost of one call per batch on large works.
 
 I think querying by instance is the better option, since it keeps the
 availability path at two FOLIO calls.
