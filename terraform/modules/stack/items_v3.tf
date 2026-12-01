@@ -1,5 +1,5 @@
 // The items v3 service, a Lambda. Its routes exist only in a stack that is
-// given one, so stage can have them before prod does.
+// given one.
 locals {
   items_v3_count = var.items_v3_lambda == null ? 0 : 1
 

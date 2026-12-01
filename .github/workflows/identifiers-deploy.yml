@@ -22,14 +22,16 @@ permissions:
   contents: read
   id-token: write
 
-# Lambda rejects concurrent code updates, so serialise deploys.
-concurrency:
-  group: identifiers-deploy
-  cancel-in-progress: false
-
 jobs:
   deploy-identifiers-lambda:
     runs-on: ubuntu-latest
+    # Lambda rejects concurrent code updates, so one deploy per function at a
+    # time, and a newer one takes over. One group per function, not one for
+    # the workflow: a production job waiting for its approval would otherwise
+    # hold back the next stage deploy.
+    concurrency:
+      group: identifiers-deploy-stage
+      cancel-in-progress: true
     # Deploys only from main. Pull requests never reach here, so there is no
     # need to guard on the role secret existing.
     if: github.ref == 'refs/heads/main'
@@ -52,6 +54,11 @@ jobs:
     # Prod follows a stage deploy that worked, never on its own.
     needs: [deploy-identifiers-lambda]
     if: github.ref == 'refs/heads/main'
+    # A newer deploy cancels an older one still waiting for its review, so
+    # approving a stale run cannot roll production back.
+    concurrency:
+      group: identifiers-deploy-prod
+      cancel-in-progress: true
     environment:
       name: prod
       url: https://identifiers.api-prod.wellcomecollection.org
