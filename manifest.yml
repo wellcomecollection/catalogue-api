@@ -1,6 +1,6 @@
-# Backplane (backplane/v1) description of this repository's software, gathered into
-# https://github.com/wellcomecollection/catalog, where every repository's
-# entities share one namespace, so the names carry the repository prefix.
+# Backplane (backplane/v1) description of this repository's software. Every
+# repository's entities share one namespace in Backplane, so the names carry
+# the repository prefix.
 apiVersion: backplane/v1
 kind: System
 metadata:
