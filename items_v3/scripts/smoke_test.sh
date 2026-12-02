@@ -14,6 +14,9 @@ retry_wait=${SMOKE_RETRY_WAIT:-5}
 # Not a work id, so the handler answers 404 whatever the service reads.
 items_url="$base_url/v3/works/not-a-work-id/items"
 
+# A work with items in the index, as the README's example.
+known_work_url="$base_url/v3/works/a2239muq/items"
+
 body=$(mktemp)
 trap 'rm -f "$body"' EXIT
 
@@ -60,6 +63,14 @@ reaches_handler_with_key() {
   [ "$status" = 404 ] && [[ "$description" == "Work not found"* ]]
 }
 
+# A placeholder until the handler serves items. It fails on the first deploy
+# that does, so that this is replaced with a check of the items' shape.
+answers_as_skeleton() {
+  get -H "x-api-key: $ITEMS_API_KEY" "$known_work_url"
+  description=$(field .description)
+  [ "$status" = 500 ] && [ "$description" = "Items are not served yet" ]
+}
+
 retry manifest_reports_commit ||
   fail "manifest answered $status with commit '$running', expected '$commit'"
 echo "manifest reports $running"
@@ -73,3 +84,7 @@ echo "items route refuses a request without a key"
 retry reaches_handler_with_key ||
   fail "items route with the key answered $status '$description', expected the handler's 404"
 echo "items route reaches the handler with the key"
+
+retry answers_as_skeleton ||
+  fail "items route for a known work answered $status '$description', not the skeleton's 500. If the handler serves items now, replace this check with one of the response's shape"
+echo "items route answers a known work as the skeleton does"
