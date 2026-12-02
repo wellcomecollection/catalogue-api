@@ -19,4 +19,7 @@ module "items_v3_prod" {
 
   environment_name = "prod"
   image_uri        = data.aws_ecr_image.items_v3.image_uri
+
+  # Prod only, so testing on stage doesn't alert the shared Slack channel.
+  error_alarm_topic_arn = local.lambda_error_alerts_topic_arn
 }
