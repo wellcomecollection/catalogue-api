@@ -275,6 +275,15 @@ goes to `items-v3-api-prod` once someone on the team approves the deploy.
 Both gateways route `/catalogue/v3/works/{workId}/items` and
 `/catalogue/management/items-v3/manifest` to their Lambda.
 
+Each deploy ends with [`scripts/smoke_test.sh`](scripts/smoke_test.sh), run
+against the environment's public host. It fails the deploy unless the manifest
+reports the commit that was deployed, the items route refuses a request with
+no API key, and the same route with a key reaches the handler. The last check
+asks for a work id that cannot exist and expects the handler's `404`, so it
+does not depend on what the service reads. A failure on stage stops the
+production deploy being offered. The key is the deploy's own, in the items
+usage plan, and the job reads it from Secrets Manager.
+
 ```sh
 uv sync --all-groups
 uv run pytest

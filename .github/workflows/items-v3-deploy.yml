@@ -43,6 +43,8 @@ jobs:
       name: items-v3-stage
       url: https://api-stage.wellcomecollection.org/catalogue/management/items-v3/manifest
     steps:
+      # For the smoke test script.
+      - uses: actions/checkout@v7
       - uses: wellcomecollection/.github/.github/actions/deploy-lambda-image@main
         with:
           lambda_name: items-v3-api-stage
@@ -53,6 +55,20 @@ jobs:
           # Kept by the ECR lifecycle policy, which would otherwise expire the
           # image this function runs once ten newer ones exist.
           env_tag: env.stage
+
+      # Fails the job when the service does not answer, which for stage holds
+      # back the production deploy. The key is the deploy's own, read with the
+      # role the step above assumed.
+      - name: Smoke test
+        env:
+          DEPLOY_TAG: ${{ inputs.deploy_tag }}
+        run: |
+          ITEMS_API_KEY=$(aws secretsmanager get-secret-value \
+            --secret-id catalogue_api/items_v3_ci/stage/api_key \
+            --query SecretString --output text)
+          echo "::add-mask::$ITEMS_API_KEY"
+          export ITEMS_API_KEY
+          items_v3/scripts/smoke_test.sh https://api-stage.wellcomecollection.org/catalogue "$DEPLOY_TAG"
 
   deploy-items-v3-lambda-prod:
     runs-on: ubuntu-latest
@@ -70,6 +86,7 @@ jobs:
       name: items-v3-prod
       url: https://api.wellcomecollection.org/catalogue/management/items-v3/manifest
     steps:
+      - uses: actions/checkout@v7
       - uses: wellcomecollection/.github/.github/actions/deploy-lambda-image@main
         with:
           lambda_name: items-v3-api-prod
@@ -78,3 +95,17 @@ jobs:
           deploy_tag: ${{ inputs.deploy_tag }}
           role_to_assume: ${{ secrets.ITEMS_V3_CI_ROLE_ARN }}
           env_tag: env.prod
+
+      # Fails the job when the service does not answer, which for stage holds
+      # back the production deploy. The key is the deploy's own, read with the
+      # role the step above assumed.
+      - name: Smoke test
+        env:
+          DEPLOY_TAG: ${{ inputs.deploy_tag }}
+        run: |
+          ITEMS_API_KEY=$(aws secretsmanager get-secret-value \
+            --secret-id catalogue_api/items_v3_ci/prod/api_key \
+            --query SecretString --output text)
+          echo "::add-mask::$ITEMS_API_KEY"
+          export ITEMS_API_KEY
+          items_v3/scripts/smoke_test.sh https://api.wellcomecollection.org/catalogue "$DEPLOY_TAG"
