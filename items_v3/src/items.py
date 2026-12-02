@@ -1,30 +1,16 @@
-"""A work's items from the catalogue API, with the live FOLIO state of those FOLIO holds."""
+"""A work's items from the catalogue API, with the live FOLIO state of those FOLIO
+holds, and the venues' opening times fetched alongside."""
 
-from dataclasses import dataclass
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from catalogue_api import CatalogueApiClient
+from clients.catalogue_api import CatalogueApiClient
+from clients.content_api import ContentApiClient
 from folio_client import FolioClient
+from models import Availability, FolioItemState, Items
 
 FOLIO_INSTANCE = "folio-instance"
 FOLIO_ITEM = "folio-item"
-
-
-@dataclass(frozen=True)
-class FolioItemState:
-    status: str | None
-    suppressed: bool
-    location_code: str | None
-    location_name: str | None
-    held: bool
-
-
-@dataclass(frozen=True)
-class Items:
-    # Every item on the work, physical and digital, as the catalogue API returns them.
-    catalogue_items: list[dict[str, Any]]
-    # Keyed by FOLIO item UUID.
-    folio_states: dict[str, FolioItemState]
 
 
 def identifier_values(record: dict[str, Any], identifier_type: str) -> list[str]:
@@ -75,6 +61,21 @@ def work_items(
             suppressed=bool(folio_item.get("suppressFromDiscovery", False)),
             location_code=location.get("code"),
             location_name=location.get("name"),
+            library_name=location.get("libraryName"),
             held=folio_item["id"] in held,
         )
     return Items(catalogue_items, folio_states=states)
+
+
+def fetch_availability(
+    work_id: str,
+    catalogue: CatalogueApiClient,
+    folio: FolioClient,
+    content: ContentApiClient,
+) -> Availability:
+    """Opening times don't depend on the work, so they are fetched alongside the
+    catalogue and FOLIO calls rather than after them, as v2 does."""
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        opening_times = pool.submit(content.opening_times)
+        items = pool.submit(work_items, work_id, catalogue, folio)
+        return Availability(items=items.result(), opening_times=opening_times.result())

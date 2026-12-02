@@ -36,9 +36,11 @@ Two paths run in parallel:
   someone else holds an item. A work with no `folio-instance` identifier
   makes no FOLIO calls.
 - **The opening times path** reads the opening times of the library and of
-  deep store from the Content API, in one call, as v2 does. The call does
-  not depend on the work, so it can start immediately. v2 makes it after the
-  Sierra response.
+  deep store from the Content API, in one call. The call does not depend on
+  the work, so it starts immediately and runs alongside the availability
+  path. v2 calls the Content API once for each requestable item, after the
+  Sierra response, asking for the library and whichever of the two the item
+  needs. Asking for both up front costs nothing, even when one is not used.
 
 When both have finished, the service combines them. Stale items take
 their access condition from FOLIO. An item is stale if the index says a
@@ -148,8 +150,9 @@ cold start adds the secret reads and a FOLIO login.
   with a `302`. v2 has no case for that status and returns a `500`. The
   website follows the redirect before it asks for items, so the case is rare.
 - **`availableDates` stays.** The website uses it to offer viewing dates. The
-  v2 rule that tells on site from deep store reads Sierra location codes, and
-  their FOLIO equivalent is an open question with library operations
+  v2 rule that tells on site from deep store reads the Sierra location codes
+  `harop` and `hgboo`. The service takes FOLIO's equivalent to be the
+  Offsite (DS) library, which is being confirmed with Collections Information
   ([platform#6655](https://github.com/wellcomecollection/platform/issues/6655)).
 - **The manifest follows v2.** The gateway exposes it at
   `/catalogue/management/items-v3/manifest`, as v2's is at
@@ -212,6 +215,31 @@ The edge cache would not help much anyway: a work changes only when the
 pipeline reindexes it, and the request carries `include=identifiers,items`,
 which the website's work pages do not ask for.
 
+## Available dates
+
+`src/available_dates.py` ports v2's rules
+([platform#6655](https://github.com/wellcomecollection/platform/issues/6655)).
+An item in the library can be viewed from the library's next opening, or the
+one after if the request comes at or after 10am London time, or on a day the
+library is closed. The cutoff is a London wall-clock rule, so it moves to 09:00
+UTC during British Summer Time. The code converts the current time and each
+opening (which the Content API gives in UTC) to Europe/London explicitly, so
+the Lambda's own time zone never comes into it. A deep store item takes ten deep store working days to
+arrive, then can be viewed on any later library opening. An item is in deep
+store when its FOLIO effective location's library is Offsite (DS), the library
+the catalogue pipeline types the same way, by name. Where v2 would fail, on an
+empty library list or fewer than eleven deep store openings, the item gets no
+dates instead. An item without a location gets none either, as in v2.
+Whether an item is requestable, and so gets dates at all, is decided by the
+refresh ([platform#6654](https://github.com/wellcomecollection/platform/issues/6654)).
+
+`fetch_availability` in `src/items.py` runs the two paths in parallel
+threads and returns the work's items with their FOLIO state and the opening
+times. `src/clients/content_api.py` reads the opening times from `CONTENT_API_URL`, the
+Content API's regional domain,
+`https://content.api-<env>.wellcomecollection.org/content/v0`, for the same
+reason the catalogue API is called on its regional domain.
+
 ## The FOLIO client
 
 `src/folio_client` is a copy of the prototype client in
@@ -267,7 +295,7 @@ items path without reading the index or FOLIO: a malformed work id is a `404`
 and any other is a `500`, so that nothing takes the skeleton's answer for a
 work with no items.
 
-The handler does not call `work_items` yet.
+The handler does not call `fetch_availability` yet.
 
 CI builds the image from `lambda.Dockerfile` and publishes it on a merge to
 main, and then deploys it to the `items-v3-api-stage` Lambda. The same image

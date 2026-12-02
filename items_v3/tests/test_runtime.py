@@ -67,3 +67,18 @@ def test_an_empty_cluster_setting_means_the_default(
 
     assert runtime.catalogue_api_client().elastic_cluster is None
     runtime.catalogue_api_client.cache_clear()
+
+
+def test_content_api_client_is_one_per_container(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(
+        "CONTENT_API_URL", "https://content.api.test.invalid/content/v0/"
+    )
+    runtime.content_api_client.cache_clear()
+
+    client = runtime.content_api_client()
+
+    assert runtime.content_api_client() is client
+    assert client.base_url == "https://content.api.test.invalid/content/v0"
+    runtime.content_api_client.cache_clear()
