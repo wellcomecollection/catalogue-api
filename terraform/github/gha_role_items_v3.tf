@@ -51,14 +51,6 @@ data "aws_iam_policy_document" "gha_items_v3_ci" {
       "arn:aws:lambda:eu-west-1:756629837203:function:items-v3-api-prod",
     ]
   }
-
-  # The API key the deploy's smoke test calls the items route with.
-  statement {
-    actions = ["secretsmanager:GetSecretValue"]
-    resources = [
-      "arn:aws:secretsmanager:eu-west-1:756629837203:secret:catalogue_api/items_v3_ci/*",
-    ]
-  }
 }
 
 # Created here, not by the first deploy, which would make it with no branch

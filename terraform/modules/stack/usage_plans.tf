@@ -45,7 +45,8 @@ resource "aws_api_gateway_usage_plan_key" "items_v3_ci" {
   usage_plan_id = aws_api_gateway_usage_plan.items_api.id
 }
 
-# In the catalogue account, where the items-v3-ci role can read it.
+# In the catalogue account, where terraform/github reads it to set the
+# repository's secret.
 module "items_v3_ci_key_secret" {
   count  = local.items_v3_count
   source = "github.com/wellcomecollection/terraform-aws-secrets.git?ref=v1.2.0"

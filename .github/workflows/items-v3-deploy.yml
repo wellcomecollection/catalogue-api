@@ -11,6 +11,12 @@ on:
       ITEMS_V3_CI_ROLE_ARN:
         description: "Role ARN to assume for updating the Lambda"
         required: true
+      ITEMS_V3_SMOKE_TEST_KEY_STAGE:
+        description: "API key the smoke test calls the stage items route with"
+        required: true
+      ITEMS_V3_SMOKE_TEST_KEY_PROD:
+        description: "API key the smoke test calls the production items route with"
+        required: true
   workflow_dispatch:
     inputs:
       deploy_tag:
@@ -64,19 +70,14 @@ jobs:
           env_tag: env.stage
 
       # Fails the job when the service does not answer, which holds back the
-      # production deploy. The key is the deploy's own, read with the role the
-      # step above assumed.
+      # production deploy. The key is the deploy's own, a repository secret
+      # that terraform/github keeps.
       - name: Smoke test
         if: ${{ !inputs.skip_smoke_test }}
         env:
           DEPLOY_TAG: ${{ inputs.deploy_tag }}
-        run: |
-          ITEMS_API_KEY=$(aws secretsmanager get-secret-value \
-            --secret-id catalogue_api/items_v3_ci/stage/api_key \
-            --query SecretString --output text)
-          echo "::add-mask::$ITEMS_API_KEY"
-          export ITEMS_API_KEY
-          items_v3/scripts/smoke_test.sh https://api-stage.wellcomecollection.org/catalogue "$DEPLOY_TAG"
+          ITEMS_API_KEY: ${{ secrets.ITEMS_V3_SMOKE_TEST_KEY_STAGE }}
+        run: items_v3/scripts/smoke_test.sh https://api-stage.wellcomecollection.org/catalogue "$DEPLOY_TAG"
 
   deploy-items-v3-lambda-prod:
     runs-on: ubuntu-latest
@@ -110,10 +111,5 @@ jobs:
         if: ${{ !inputs.skip_smoke_test }}
         env:
           DEPLOY_TAG: ${{ inputs.deploy_tag }}
-        run: |
-          ITEMS_API_KEY=$(aws secretsmanager get-secret-value \
-            --secret-id catalogue_api/items_v3_ci/prod/api_key \
-            --query SecretString --output text)
-          echo "::add-mask::$ITEMS_API_KEY"
-          export ITEMS_API_KEY
-          items_v3/scripts/smoke_test.sh https://api.wellcomecollection.org/catalogue "$DEPLOY_TAG"
+          ITEMS_API_KEY: ${{ secrets.ITEMS_V3_SMOKE_TEST_KEY_PROD }}
+        run: items_v3/scripts/smoke_test.sh https://api.wellcomecollection.org/catalogue "$DEPLOY_TAG"
