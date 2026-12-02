@@ -282,7 +282,9 @@ no API key, and the same route with a key reaches the handler. The last check
 asks for a work id that cannot exist and expects the handler's `404`, so it
 does not depend on what the service reads. A failure on stage stops the
 production deploy being offered. The key is the deploy's own, in the items
-usage plan, and the job reads it from Secrets Manager.
+usage plan, and the job reads it from Secrets Manager. A manual run can skip
+the check with `skip_smoke_test`, for a rollback while stage is failing it
+for another reason.
 
 ```sh
 uv sync --all-groups

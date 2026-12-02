@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       deploy_tag:
-        description: "Image tag to deploy (e.g. a commit SHA)"
+        description: "Full commit SHA of the image to deploy. The smoke test compares it with the commit the manifest reports"
         required: true
         type: string
     secrets:
@@ -14,9 +14,16 @@ on:
   workflow_dispatch:
     inputs:
       deploy_tag:
-        description: "Image tag to deploy (e.g. a commit SHA)"
+        description: "Full commit SHA of the image to deploy. The smoke test compares it with the commit the manifest reports"
         required: true
         type: string
+      # For a rollback while stage is failing its check for another reason,
+      # which would otherwise keep the production job from being offered.
+      skip_smoke_test:
+        description: "Deploy without the smoke test"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -56,10 +63,11 @@ jobs:
           # image this function runs once ten newer ones exist.
           env_tag: env.stage
 
-      # Fails the job when the service does not answer, which for stage holds
-      # back the production deploy. The key is the deploy's own, read with the
-      # role the step above assumed.
+      # Fails the job when the service does not answer, which holds back the
+      # production deploy. The key is the deploy's own, read with the role the
+      # step above assumed.
       - name: Smoke test
+        if: ${{ !inputs.skip_smoke_test }}
         env:
           DEPLOY_TAG: ${{ inputs.deploy_tag }}
         run: |
@@ -96,10 +104,10 @@ jobs:
           role_to_assume: ${{ secrets.ITEMS_V3_CI_ROLE_ARN }}
           env_tag: env.prod
 
-      # Fails the job when the service does not answer, which for stage holds
-      # back the production deploy. The key is the deploy's own, read with the
-      # role the step above assumed.
+      # Marks the deploy failed when the service does not answer. The function
+      # has updated by then, and nothing rolls it back.
       - name: Smoke test
+        if: ${{ !inputs.skip_smoke_test }}
         env:
           DEPLOY_TAG: ${{ inputs.deploy_tag }}
         run: |
