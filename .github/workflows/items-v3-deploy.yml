@@ -11,11 +11,9 @@ on:
       ITEMS_V3_CI_ROLE_ARN:
         description: "Role ARN to assume for updating the Lambda"
         required: true
-      ITEMS_V3_SMOKE_TEST_KEY_STAGE:
-        description: "API key the smoke test calls the stage items route with"
-        required: true
-      ITEMS_V3_SMOKE_TEST_KEY_PROD:
-        description: "API key the smoke test calls the production items route with"
+      # A secret of each job's environment. The caller still has to pass it.
+      ITEMS_V3_SMOKE_TEST_KEY:
+        description: "API key the smoke test calls the items route with"
         required: true
   workflow_dispatch:
     inputs:
@@ -70,13 +68,13 @@ jobs:
           env_tag: env.stage
 
       # Fails the job when the service does not answer, which holds back the
-      # production deploy. The key is the deploy's own, a repository secret
-      # that terraform/github keeps.
+      # production deploy. The key is the deploy's own, a secret of this
+      # job's environment that terraform/github keeps.
       - name: Smoke test
         if: ${{ !inputs.skip_smoke_test }}
         env:
           DEPLOY_TAG: ${{ inputs.deploy_tag }}
-          ITEMS_API_KEY: ${{ secrets.ITEMS_V3_SMOKE_TEST_KEY_STAGE }}
+          ITEMS_API_KEY: ${{ secrets.ITEMS_V3_SMOKE_TEST_KEY }}
         run: items_v3/scripts/smoke_test.sh https://api-stage.wellcomecollection.org/catalogue "$DEPLOY_TAG"
 
   deploy-items-v3-lambda-prod:
@@ -111,5 +109,5 @@ jobs:
         if: ${{ !inputs.skip_smoke_test }}
         env:
           DEPLOY_TAG: ${{ inputs.deploy_tag }}
-          ITEMS_API_KEY: ${{ secrets.ITEMS_V3_SMOKE_TEST_KEY_PROD }}
+          ITEMS_API_KEY: ${{ secrets.ITEMS_V3_SMOKE_TEST_KEY }}
         run: items_v3/scripts/smoke_test.sh https://api.wellcomecollection.org/catalogue "$DEPLOY_TAG"

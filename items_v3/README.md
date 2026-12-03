@@ -285,8 +285,9 @@ it asks for a work that has items and expects the skeleton's `500`. It fails
 on the first deploy of a handler that serves items, and is to be replaced
 then with a check of the response's shape. A failure on stage stops the
 production deploy being offered. The key is the deploy's own, in the items
-usage plan, and reaches the job as a repository secret that `terraform/github`
-copies from Secrets Manager. A manual run can skip
+usage plan, and reaches the job as a secret of its GitHub environment that
+`terraform/github` copies from Secrets Manager, so the stage job cannot read
+the production key. A manual run can skip
 the check with `skip_smoke_test`, for a rollback while stage is failing it
 for another reason.
 

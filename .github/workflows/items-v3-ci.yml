@@ -92,5 +92,5 @@ jobs:
       deploy_tag: ${{ github.sha }}
     secrets:
       ITEMS_V3_CI_ROLE_ARN: ${{ secrets.ITEMS_V3_CI_ROLE_ARN }}
-      ITEMS_V3_SMOKE_TEST_KEY_STAGE: ${{ secrets.ITEMS_V3_SMOKE_TEST_KEY_STAGE }}
-      ITEMS_V3_SMOKE_TEST_KEY_PROD: ${{ secrets.ITEMS_V3_SMOKE_TEST_KEY_PROD }}
+      # Resolved in each deploy job from its environment.
+      ITEMS_V3_SMOKE_TEST_KEY: ${{ secrets.ITEMS_V3_SMOKE_TEST_KEY }}
