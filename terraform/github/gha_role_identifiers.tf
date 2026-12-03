@@ -41,6 +41,16 @@ data "aws_iam_policy_document" "gha_identifiers_ci" {
     resources = ["*"]
   }
 
+  # The build logs in to ECR Public so base image pulls are not rate limited
+  # as anonymous ones.
+  statement {
+    actions = [
+      "ecr-public:GetAuthorizationToken",
+      "sts:GetServiceBearerToken",
+    ]
+    resources = ["*"]
+  }
+
   # The Lambda is created by platform#6531; granted here so that issue's deploy
   # job doesn't have to reopen this stack.
   statement {
