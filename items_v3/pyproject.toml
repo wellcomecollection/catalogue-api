@@ -8,10 +8,16 @@ dependencies = [
     "boto3>=1.43",
     "structlog>=26.1.0",
     "tzdata>=2025.2",
+    "folio-inventory",
 ]
 
 [tool.uv]
 package = true
+
+[tool.uv.sources]
+# The pipeline's FOLIO parsing and access rules, pinned so the two agree (platform#6654).
+# Bump the rev with each rule change.
+folio-inventory = { git = "https://github.com/wellcomecollection/catalogue-pipeline", subdirectory = "catalogue_graph/packages/folio_inventory", rev = "5f8425b3e046aacaf5cd88528bd8b4ebd699a49d" }
 
 [dependency-groups]
 dev = [

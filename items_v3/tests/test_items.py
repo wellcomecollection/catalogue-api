@@ -4,6 +4,13 @@ from typing import Any
 
 import pytest
 from conftest import TENANT, FakeCatalogueApi, FakeOkapi
+from folio_inventory.locations import (
+    CLOSED_STORES,
+    CLOSED_STORES_LABEL,
+    OPEN_SHELVES,
+    ResolvedLocation,
+)
+from folio_inventory.models import FolioEnrichedItem
 
 from clients.catalogue_api import CatalogueApiClient, WorkGone, WorkNotFound
 from folio_client import FolioClient
@@ -19,6 +26,7 @@ INSTANCE_B = "3bbf5972-492e-5ac2-ae0e-eb5550941d4f"
 HELD = "1c6a9c74-e12e-5c80-9e59-a5a5cff9d4c8"
 SUPPRESSED = "4230b51b-66db-5ceb-b7cc-5c7742fd4040"
 NEW_IN_FOLIO = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+HOLDINGS = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
 
 IAH = "/inventory-hierarchy/items-and-holdings"
 REQUESTS = "/circulation/requests"
@@ -71,6 +79,7 @@ def folio_item(item_id: str, *, suppressed: bool = False) -> dict[str, Any]:
     # Trimmed from a real items-and-holdings response.
     return {
         "id": item_id,
+        "holdingsRecordId": HOLDINGS,
         "status": "Available",
         "suppressFromDiscovery": suppressed,
         "location": {
@@ -81,6 +90,20 @@ def folio_item(item_id: str, *, suppressed: bool = False) -> dict[str, Any]:
             }
         },
     }
+
+
+def record(instance_id: str, items: list[dict[str, Any]]) -> dict[str, Any]:
+    # An item must link to a holdings record in the same response to be accepted.
+    holdings = [{"id": HOLDINGS}] if items else []
+    return {"instanceId": instance_id, "holdings": holdings, "items": items}
+
+
+def state(item: dict[str, Any], *, held: bool) -> FolioItemState:
+    return FolioItemState(
+        FolioEnrichedItem.model_validate(item),
+        ResolvedLocation(CLOSED_STORES, CLOSED_STORES_LABEL),
+        held=held,
+    )
 
 
 def ok(body: Any) -> Any:
@@ -105,33 +128,35 @@ def test_a_merged_work_with_physical_and_digital_items(
     catalogue_api.works[WORK] = MERGED_WORK
     okapi.routes[IAH] = ok(
         [
-            {
-                "instanceId": INSTANCE_A,
-                "items": [
+            record(
+                INSTANCE_A,
+                [
                     folio_item(HELD),
                     folio_item(SUPPRESSED, suppressed=True),
                     folio_item(NEW_IN_FOLIO),
                 ],
-            },
-            {"instanceId": INSTANCE_B, "holdings": [], "items": []},
+            ),
+            record(INSTANCE_B, []),
         ]
     )
     okapi.routes[REQUESTS] = ok({"requests": [{"itemId": HELD}], "totalRecords": 1})
 
     result = work_items(WORK, *clients)
 
-    location = {
-        "location_code": "sgser",
-        "location_name": "Closed stores journals",
-        "library_name": "Closed stores",
-    }
     assert result == Items(
         # Every indexed item, digital included, in catalogue order.
         catalogue_items=MERGED_WORK["items"],
         # Only the indexed FOLIO items: the one FOLIO gained since is left out.
         folio_states={
-            HELD: FolioItemState("Available", False, **location, held=True),
-            SUPPRESSED: FolioItemState("Available", True, **location, held=False),
+            HELD: state(folio_item(HELD), held=True),
+            # A suppressed item isn't typed, as the pipeline leaves it out.
+            SUPPRESSED: FolioItemState(
+                FolioEnrichedItem.model_validate(
+                    folio_item(SUPPRESSED, suppressed=True)
+                ),
+                None,
+                held=False,
+            ),
         },
     )
     [iah] = okapi.calls_to(IAH)
@@ -168,7 +193,7 @@ def test_a_work_with_no_items(
     clients: tuple[CatalogueApiClient, FolioClient],
 ) -> None:
     catalogue_api.works[WORK] = work_doc([identifier("folio-instance", INSTANCE_A)], [])
-    okapi.routes[IAH] = ok({"instanceId": INSTANCE_A, "items": []})
+    okapi.routes[IAH] = ok(record(INSTANCE_A, []))
 
     assert work_items(WORK, *clients) == Items(catalogue_items=[], folio_states={})
     assert okapi.calls_to(REQUESTS) == []
@@ -208,3 +233,49 @@ def test_without_a_cluster_the_catalogue_api_uses_its_default(
     assert catalogue_api.requests == [
         (f"/works/{WORK}", {"include": ["identifiers,items"]})
     ]
+
+
+def test_a_rejected_record_leaves_its_items_as_indexed(
+    catalogue_api: FakeCatalogueApi,
+    okapi: FakeOkapi,
+    clients: tuple[CatalogueApiClient, FolioClient],
+) -> None:
+    # An item that links to no holdings record, which the pipeline rejects too.
+    orphan = {**folio_item(HELD), "holdingsRecordId": "not-in-the-response"}
+    catalogue_api.works[WORK] = MERGED_WORK
+    okapi.routes[IAH] = ok(
+        [{"instanceId": INSTANCE_A, "holdings": [], "items": [orphan]}]
+    )
+
+    assert work_items(WORK, *clients).folio_states == {}
+    assert okapi.calls_to(REQUESTS) == []
+
+
+def test_a_bound_with_item_takes_its_hosts_location(
+    catalogue_api: FakeCatalogueApi,
+    okapi: FakeOkapi,
+    clients: tuple[CatalogueApiClient, FolioClient],
+) -> None:
+    host = {
+        **folio_item(HELD),
+        "location": {
+            "location": {
+                "code": "wgmem",
+                "name": "Medical collection",
+                "libraryName": "Open shelves",
+            }
+        },
+    }
+    bound = {
+        **folio_item(SUPPRESSED),
+        "location": {"location": {"code": "bwith", "libraryName": "Closed stores"}},
+    }
+    catalogue_api.works[WORK] = MERGED_WORK
+    okapi.routes[IAH] = ok(record(INSTANCE_A, [host, bound]))
+    okapi.routes[REQUESTS] = ok({"requests": [], "totalRecords": 0})
+
+    states = work_items(WORK, *clients).folio_states
+
+    assert states[SUPPRESSED].location == ResolvedLocation(
+        OPEN_SHELVES, "Medical collection"
+    )

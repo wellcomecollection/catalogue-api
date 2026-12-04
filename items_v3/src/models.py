@@ -6,6 +6,9 @@ from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from folio_inventory.locations import ResolvedLocation
+from folio_inventory.models import FolioEnrichedItem
+
 VENUE_TIME_ZONE = ZoneInfo("Europe/London")
 
 # Venue keys in OpeningTimes: the Content API venue titles, lowercased.
@@ -34,12 +37,11 @@ OpeningTimes = dict[str, list[AvailabilitySlot]]
 
 @dataclass(frozen=True)
 class FolioItemState:
-    status: str | None
-    suppressed: bool
-    location_code: str | None
-    location_name: str | None
-    # The location's library, which decides whether it is deepstore.
-    library_name: str | None
+    # Parsed by the shared folio_inventory package, as the pipeline parses it.
+    item: FolioEnrichedItem
+    # Typed as the pipeline types it, bound-with included; None when it has no type.
+    location: ResolvedLocation | None
+    # Another reader has an open request on it.
     held: bool
 
 

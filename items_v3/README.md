@@ -1,8 +1,8 @@
 # Items API v3
 
 The items of a work, with their current availability. Items come from the
-index. Those a reader could request, or that are on hold for another
-reader, are refreshed from FOLIO.
+index, and each one FOLIO still holds takes its access condition from
+FOLIO's current state.
 
 The service is being built
 ([platform#6932](https://github.com/wellcomecollection/platform/issues/6932))
@@ -42,23 +42,12 @@ Two paths run in parallel:
   Sierra response, asking for the library and whichever of the two the item
   needs. Asking for both up front costs nothing, even when one is not used.
 
-When both have finished, the service combines them. Stale items take
-their access condition from FOLIO. An item is stale if the index says a
-reader could request it, or that it is temporarily unavailable for a reason
-other than conservation or digitisation, or if it has a location but no
-access condition. The test is v2's, ported as it is
-([platform#6654](https://github.com/wellcomecollection/platform/issues/6654)).
-Items that are then requestable gain the dates on which they could be
-viewed, worked out from the opening times and from whether the item is on
-site or in deep store. Other items are left as indexed. The list is returned
-in catalogue order.
-
-The check never adds or removes an item. The index holds no suppressed
-items, so one that FOLIO reports as suppressed was suppressed after the last
-indexing run. It stays in the list, and the access condition it gets is
-still an open question, since the rules that map FOLIO item state onto access
-conditions ([platform#6589](https://github.com/wellcomecollection/platform/issues/6589))
-do not cover suppression. Not requestable is the obvious choice.
+When both have finished, the service combines them. Every item FOLIO
+returns takes a fresh access condition, worked out by the same rules the
+pipeline used to index it, and those that are then requestable gain the dates
+on which they could be viewed. [Updating access
+conditions](#updating-access-conditions) has the details. The list is
+returned in catalogue order.
 
 The response takes as long as the slowest path, not the sum of all the calls.
 
@@ -80,7 +69,7 @@ confirmed, and shows an error message instead, as it does in v2.
 The client cannot tell a degraded response from a full one, so the service
 must make it visible. It logs a warning with the work id and the upstream
 that failed, and counts degraded responses in a metric separate from
-successful refreshes, with the failed upstream as a dimension. An outage
+successful updates, with the failed upstream as a dimension. An outage
 should be visible on a dashboard.
 
 **The Content API.** If opening times cannot be read, no item carries
@@ -173,8 +162,8 @@ record for the digitised copy, and the e-bib's instance has no holdings or
 items: on `a2239muq`, instance `3bbf5972-492e-5ac2-ae0e-eb5550941d4f` was empty
 in the pipeline's inventory store on 2026-11-10.
 
-Only the items the catalogue has are refreshed. An item FOLIO has gained since
-the last indexing run is left out, since the check never adds an item, and its
+Only the items the catalogue has are updated. An item FOLIO has gained since
+the last indexing run is left out, since the update never adds an item, and its
 state is not fetched.
 
 The service reads the work through the catalogue API, as v2 does, rather than
@@ -194,9 +183,12 @@ which the catalogue API previews as `folio-testing`. Stage passes
 `work_items` in `src/items.py` is the availability path
 ([platform#6653](https://github.com/wellcomecollection/platform/issues/6653)).
 It returns every item on the work, in catalogue order, and the FOLIO state of
-each one with a `folio-item` identifier: its status, whether it is suppressed,
-its effective location and whether another reader holds it, keyed by FOLIO
-item UUID. A work the catalogue API does not return as visible makes no FOLIO
+each one with a `folio-item` identifier, keyed by FOLIO item UUID: the item as
+the `folio_inventory` package parses it, its location typed as the pipeline
+types it, and whether another reader has an open request on it. A record the
+package rejects, such as an item whose holdings record is missing, is logged
+and skipped, so its items stay as indexed. A work the catalogue API does not
+return as visible makes no FOLIO
 calls. A `404` raises `WorkNotFound`, and a `410` or a `302` for a merged work,
 whose redirect is not followed, raises `WorkGone`, so the handler can answer
 `404` or `410` as v2 does. Timeouts, retries and degrading when a call fails are
@@ -231,7 +223,7 @@ the catalogue pipeline types the same way, by name. Where v2 would fail, on an
 empty library list or fewer than eleven deep store openings, the item gets no
 dates instead. An item without a location gets none either, as in v2.
 Whether an item is requestable, and so gets dates at all, is decided by the
-refresh ([platform#6654](https://github.com/wellcomecollection/platform/issues/6654)).
+update ([platform#6654](https://github.com/wellcomecollection/platform/issues/6654)).
 
 `fetch_availability` in `src/items.py` runs the two paths in parallel
 threads and returns the work's items with their FOLIO state and the opening
@@ -239,6 +231,50 @@ times. `src/clients/content_api.py` reads the opening times from `CONTENT_API_UR
 Content API's regional domain,
 `https://content.api-<env>.wellcomecollection.org/content/v0`, for the same
 reason the catalogue API is called on its regional domain.
+
+## Updating access conditions
+
+`updated_items` in `src/update.py` builds the response's items
+([platform#6654](https://github.com/wellcomecollection/platform/issues/6654)).
+An item the index shows as requestable and the items API shows as not, or the
+reverse, is a bug in one of them, so the two share the code that decides. The
+parsing, the location typing and the decision table live in the
+[`folio_inventory`](https://github.com/wellcomecollection/catalogue-pipeline/tree/main/catalogue_graph/packages/folio_inventory)
+package in catalogue-pipeline, which the pipeline uses as a path dependency.
+This service pins it to a commit in `pyproject.toml`. A rule change reaches the
+index at the next reindex and this service when the pin is bumped, so the two
+should be released together.
+
+Every catalogue item FOLIO returns is updated. v2 updated only the items
+whose indexed access condition looked stale. Here the state of every item
+comes back in the one `items-and-holdings` call anyway, so an update costs no
+extra call, and skipping it would only risk showing an out of date condition.
+For each item:
+
+- **Suppressed, or with the status Order closed.** The item is not requestable
+  and gets no dates. The index holds neither, so this happened since the last
+  indexing run, and the next run drops the item. v2 does not read Sierra's
+  suppressed or deleted flags, so it keeps showing whatever the index says.
+- **On order, or at a location the pipeline does not type.** The pipeline gives
+  these no access condition, so the item is left as indexed, as v2 leaves an
+  item it cannot work one out for.
+- **Anything else.** The package's decision table gives the access condition.
+  The service also sets its `open_request` input, which the pipeline cannot see,
+  so an item another reader has requested shows as temporarily unavailable with
+  the in-use note.
+
+The new condition replaces the access conditions on the item's physical
+locations. As in v2, a location is never added, so an item with no physical
+location is left as indexed. An item gains `availableDates` when its method is
+online request and its status is open, open with advisory, restricted or none,
+which is v2's rule.
+
+The package returns access method and status types such as `OnlineRequest`.
+`src/display.py` maps them to the ids and labels the index holds, copied from
+the pipeline ingestor, since they apply to every source and not only FOLIO. A
+test checks that every method and status in the decision table has a mapping.
+
+`lambda.Dockerfile` installs `git`, which uv needs to fetch the pinned package.
 
 ## The FOLIO client
 
@@ -295,7 +331,8 @@ items path without reading the index or FOLIO: a malformed work id is a `404`
 and any other is a `500`, so that nothing takes the skeleton's answer for a
 work with no items.
 
-The handler does not call `fetch_availability` yet.
+The handler does not call `fetch_availability` or `updated_items` yet
+([platform#6961](https://github.com/wellcomecollection/platform/issues/6961)).
 
 CI builds the image from `lambda.Dockerfile` and publishes it on a merge to
 main, and then deploys it to the `items-v3-api-stage` Lambda. The same image
