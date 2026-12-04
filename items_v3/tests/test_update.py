@@ -200,6 +200,30 @@ def test_only_a_physical_location_is_updated() -> None:
     assert update([digital], [folio_state("a", held=True)]) == [digital]
 
 
+def test_an_item_indexed_on_order_is_left_as_indexed_once_received() -> None:
+    # The pipeline's on-order location: no shelfmark, label or access conditions.
+    indexed = {
+        "id": "cat-a",
+        "identifiers": [{"identifierType": {"id": "folio-item"}, "value": "a"}],
+        "locations": [
+            {
+                "locationType": {
+                    "id": "on-order",
+                    "label": "On order",
+                    "type": "LocationType",
+                },
+                "label": "Ordered for Wellcome Collection",
+                "accessConditions": [],
+                "type": "PhysicalLocation",
+            }
+        ],
+        "type": "Item",
+    }
+
+    # Received and requestable in FOLIO since.
+    assert update([indexed], [folio_state("a")]) == [indexed]
+
+
 def test_items_keep_catalogue_order() -> None:
     items = [catalogue_item("b"), catalogue_item(None), catalogue_item("a")]
 

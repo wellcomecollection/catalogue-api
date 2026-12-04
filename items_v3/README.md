@@ -265,7 +265,11 @@ For each item:
 
 The new condition replaces the access conditions on the item's physical
 locations. As in v2, a location is never added, so an item with no physical
-location is left as indexed. An item gains `availableDates` when its method is
+location is left as indexed. Nor is an on-order location updated. An item
+indexed while on order has one with the label "Ordered for Wellcome
+Collection" and no shelfmark, and only the access condition would change, so
+an item received since would show as requestable under that label. It stays
+as indexed until the next reindex gives it its real location. An item gains `availableDates` when its method is
 online request and its status is open, open with advisory or restricted. This
 is v2's rule, except that v2 also counts an online request with no status. The
 decision table gives every online request a status, so one without would be a

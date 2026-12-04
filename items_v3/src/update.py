@@ -19,6 +19,9 @@ REQUESTABLE_STATUSES = {"Open", "OpenWithAdvisory", "Restricted"}
 # For an item suppressed or Order closed since the last reindex.
 NOT_REQUESTABLE = AccessResult(method="NotRequestable", status=None, note=None)
 
+# The pipeline's location type for an item indexed while on order.
+ON_ORDER_LOCATION_TYPE = "on-order"
+
 
 def access_result(state: FolioItemState) -> AccessResult | None:
     """The item's live access condition, or None to keep the indexed one
@@ -64,15 +67,13 @@ def _update(
 
     locations = item.get("locations", [])
     # As v2, only an existing physical location is updated; none is added.
-    if not any(loc.get("type") == "PhysicalLocation" for loc in locations):
+    if not any(_is_updatable(loc) for loc in locations):
         return item
     condition = access_condition(result)
     updated = {
         **item,
         "locations": [
-            {**loc, "accessConditions": [condition]}
-            if loc.get("type") == "PhysicalLocation"
-            else loc
+            {**loc, "accessConditions": [condition]} if _is_updatable(loc) else loc
             for loc in locations
         ],
     }
@@ -81,3 +82,11 @@ def _update(
         if dates is not None:
             updated["availableDates"] = [slot.to_json() for slot in dates]
     return updated
+
+
+def _is_updatable(location: dict[str, Any]) -> bool:
+    # An on-order location has no shelfmark or real label; the reindex replaces it.
+    return (
+        location.get("type") == "PhysicalLocation"
+        and location.get("locationType", {}).get("id") != ON_ORDER_LOCATION_TYPE
+    )
