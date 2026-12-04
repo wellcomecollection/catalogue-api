@@ -22,7 +22,9 @@ DEEPSTORE_LEAD_DAYS = 10
 
 
 def venue(state: FolioItemState) -> str:
-    return DEEPSTORE if state.library_name == DEEPSTORE_LIBRARY else LIBRARY
+    location = state.item.effective_location
+    library = location.library_name if location else None
+    return DEEPSTORE if library == DEEPSTORE_LIBRARY else LIBRARY
 
 
 def library_dates(
@@ -57,7 +59,7 @@ def available_dates(
 ) -> list[AvailabilitySlot] | None:
     """The item's available dates, or None when it has no location, as v2 leaves
     them unset. The caller decides whether the item is requestable."""
-    if state.location_code is None:
+    if state.item.effective_location is None:
         return None
     library = opening_times.get(LIBRARY, [])
     if venue(state) == DEEPSTORE:

@@ -4,6 +4,7 @@ import time
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+from folio_inventory.models import FolioEnrichedItem
 
 from available_dates import available_dates, deepstore_dates, library_dates, venue
 from models import DEEPSTORE, LIBRARY, AvailabilitySlot, FolioItemState
@@ -22,14 +23,13 @@ def slots(first: date, count: int, *, hours: str = "10:00") -> list[Availability
 def state(
     library_name: str | None, *, location_code: str | None = "sgser"
 ) -> FolioItemState:
-    return FolioItemState(
-        status="Available",
-        suppressed=False,
-        location_code=location_code,
-        location_name="Closed stores journals",
-        library_name=library_name,
-        held=False,
+    location = (
+        {"code": location_code, "libraryName": library_name} if location_code else {}
     )
+    item = FolioEnrichedItem.model_validate(
+        {"id": "i1", "status": "Available", "location": {"location": location}}
+    )
+    return FolioItemState(item, None, held=False)
 
 
 # Tuesday 1 December 2026, a library opening day, in winter: London is UTC.

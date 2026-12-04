@@ -129,6 +129,15 @@ wheels = [
 ]
 
 [[package]]
+name = "folio-inventory"
+version = "0.1.0"
+source = { git = "https://github.com/wellcomecollection/catalogue-pipeline?subdirectory=catalogue_graph%2Fpackages%2Ffolio_inventory&rev=5f8425b3e046aacaf5cd88528bd8b4ebd699a49d#5f8425b3e046aacaf5cd88528bd8b4ebd699a49d" }
+dependencies = [
+    { name = "pydantic" },
+    { name = "structlog" },
+]
+
+[[package]]
 name = "iniconfig"
 version = "2.3.1"
 source = { registry = "https://pypi.org/simple" }
@@ -152,6 +161,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "boto3" },
+    { name = "folio-inventory" },
     { name = "structlog" },
     { name = "tzdata" },
 ]
@@ -168,6 +178,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "boto3", specifier = ">=1.43" },
+    { name = "folio-inventory", git = "https://github.com/wellcomecollection/catalogue-pipeline?subdirectory=catalogue_graph%2Fpackages%2Ffolio_inventory&rev=5f8425b3e046aacaf5cd88528bd8b4ebd699a49d" },
     { name = "structlog", specifier = ">=26.1.0" },
     { name = "tzdata", specifier = ">=2025.2" },
 ]
