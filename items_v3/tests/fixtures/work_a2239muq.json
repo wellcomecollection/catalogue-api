@@ -1,0 +1,241 @@
+{
+  "physicalDescription": "69 pages ; 23 cm",
+  "items": [
+    {
+      "id": "v9m3ewes",
+      "identifiers": [
+        {
+          "value": "1c6a9c74-e12e-5c80-9e59-a5a5cff9d4c8",
+          "type": "Identifier",
+          "identifierType": {
+            "id": "folio-item",
+            "type": "IdentifierType",
+            "label": "Folio item"
+          }
+        },
+        {
+          "value": "i14248517",
+          "type": "Identifier",
+          "identifierType": {
+            "id": "sierra-system-number",
+            "type": "IdentifierType",
+            "label": "Sierra system number"
+          }
+        }
+      ],
+      "locations": [
+        {
+          "label": "Closed stores",
+          "accessConditions": [
+            {
+              "method": {
+                "id": "online-request",
+                "type": "AccessMethod",
+                "label": "Online request"
+              },
+              "status": {
+                "id": "open",
+                "type": "AccessStatus",
+                "label": "Open"
+              },
+              "type": "AccessCondition"
+            }
+          ],
+          "shelfmark": "QZ200:276",
+          "locationType": {
+            "id": "closed-stores",
+            "type": "LocationType",
+            "label": "Closed stores"
+          },
+          "type": "PhysicalLocation"
+        }
+      ],
+      "type": "Item"
+    },
+    {
+      "id": "kjvkk3vx",
+      "identifiers": [
+        {
+          "value": "4230b51b-66db-5ceb-b7cc-5c7742fd4040",
+          "type": "Identifier",
+          "identifierType": {
+            "id": "folio-item",
+            "type": "IdentifierType",
+            "label": "Folio item"
+          }
+        },
+        {
+          "value": "i14489478",
+          "type": "Identifier",
+          "identifierType": {
+            "id": "sierra-system-number",
+            "type": "IdentifierType",
+            "label": "Sierra system number"
+          }
+        }
+      ],
+      "locations": [
+        {
+          "label": "Closed stores",
+          "accessConditions": [
+            {
+              "method": {
+                "id": "not-requestable",
+                "type": "AccessMethod",
+                "label": "Not requestable"
+              },
+              "note": "Please request top item.",
+              "type": "AccessCondition"
+            }
+          ],
+          "shelfmark": "QZ200:276:22",
+          "locationType": {
+            "id": "closed-stores",
+            "type": "LocationType",
+            "label": "Closed stores"
+          },
+          "type": "PhysicalLocation"
+        }
+      ],
+      "type": "Item"
+    },
+    {
+      "identifiers": [],
+      "locations": [
+        {
+          "url": "https://iiif.wellcomecollection.org/presentation/v2/b30598977",
+          "license": {
+            "id": "inc",
+            "type": "License",
+            "label": "In copyright",
+            "url": "http://rightsstatements.org/vocab/InC/1.0/"
+          },
+          "accessConditions": [
+            {
+              "method": {
+                "id": "view-online",
+                "type": "AccessMethod",
+                "label": "View online"
+              },
+              "status": {
+                "id": "open",
+                "type": "AccessStatus",
+                "label": "Open"
+              },
+              "type": "AccessCondition"
+            }
+          ],
+          "locationType": {
+            "id": "iiif-presentation",
+            "type": "LocationType",
+            "label": "IIIF Presentation API"
+          },
+          "type": "DigitalLocation"
+        }
+      ],
+      "type": "Item"
+    }
+  ],
+  "workType": {
+    "id": "a",
+    "type": "Format",
+    "label": "Books"
+  },
+  "identifiers": [
+    {
+      "value": "f7947c76-afff-5622-8e71-92a76b656cf7",
+      "type": "Identifier",
+      "identifierType": {
+        "id": "folio-instance",
+        "type": "IdentifierType",
+        "label": "Folio instance"
+      }
+    },
+    {
+      "value": "in00008701102",
+      "type": "Identifier",
+      "identifierType": {
+        "id": "folio-instance-hrid",
+        "type": "IdentifierType",
+        "label": "Folio instance HRID"
+      }
+    },
+    {
+      "value": "b15192982",
+      "type": "Identifier",
+      "identifierType": {
+        "id": "sierra-system-number",
+        "type": "IdentifierType",
+        "label": "Sierra system number"
+      }
+    },
+    {
+      "value": "3bbf5972-492e-5ac2-ae0e-eb5550941d4f",
+      "type": "Identifier",
+      "identifierType": {
+        "id": "folio-instance",
+        "type": "IdentifierType",
+        "label": "Folio instance"
+      }
+    },
+    {
+      "value": "digukmhl",
+      "type": "Identifier",
+      "identifierType": {
+        "id": "wellcome-digcode",
+        "type": "IdentifierType",
+        "label": "Wellcome digcode"
+      }
+    },
+    {
+      "value": "in00009033822",
+      "type": "Identifier",
+      "identifierType": {
+        "id": "folio-instance-hrid",
+        "type": "IdentifierType",
+        "label": "Folio instance HRID"
+      }
+    },
+    {
+      "value": "b30598977",
+      "type": "Identifier",
+      "identifierType": {
+        "id": "sierra-system-number",
+        "type": "IdentifierType",
+        "label": "Sierra system number"
+      }
+    }
+  ],
+  "thumbnail": {
+    "url": "https://iiif.wellcomecollection.org/thumbs/b30598977_0001.jp2/full/!200,200/0/default.jpg",
+    "license": {
+      "id": "inc",
+      "type": "License",
+      "label": "In copyright",
+      "url": "http://rightsstatements.org/vocab/InC/1.0/"
+    },
+    "accessConditions": [],
+    "locationType": {
+      "id": "thumbnail-image",
+      "type": "LocationType",
+      "label": "Thumbnail image"
+    },
+    "type": "DigitalLocation"
+  },
+  "alternativeTitles": [],
+  "id": "a2239muq",
+  "title": "Ueber den Krebs der Nasenh\u00f6hle ... / vorgelegt von Hermann Wolter.",
+  "type": "Work",
+  "availabilities": [
+    {
+      "id": "closed-stores",
+      "type": "Availability",
+      "label": "Closed stores"
+    },
+    {
+      "id": "online",
+      "type": "Availability",
+      "label": "Online"
+    }
+  ]
+}
