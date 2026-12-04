@@ -4,19 +4,30 @@ on:
   workflow_call:
     inputs:
       deploy_tag:
-        description: "Image tag to deploy (e.g. a commit SHA)"
+        description: "Full commit SHA of the image to deploy. The smoke test compares it with the commit the manifest reports"
         required: true
         type: string
     secrets:
       ITEMS_V3_CI_ROLE_ARN:
         description: "Role ARN to assume for updating the Lambda"
         required: true
+      # A secret of each job's environment. The caller still has to pass it.
+      ITEMS_V3_SMOKE_TEST_KEY:
+        description: "API key the smoke test calls the items route with"
+        required: true
   workflow_dispatch:
     inputs:
       deploy_tag:
-        description: "Image tag to deploy (e.g. a commit SHA)"
+        description: "Full commit SHA of the image to deploy. The smoke test compares it with the commit the manifest reports"
         required: true
         type: string
+      # For a rollback while stage is failing its check for another reason,
+      # which would otherwise keep the production job from being offered.
+      skip_smoke_test:
+        description: "Deploy without the smoke test"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -43,6 +54,8 @@ jobs:
       name: items-v3-stage
       url: https://api-stage.wellcomecollection.org/catalogue/management/items-v3/manifest
     steps:
+      # For the smoke test script.
+      - uses: actions/checkout@v7
       - uses: wellcomecollection/.github/.github/actions/deploy-lambda-image@main
         with:
           lambda_name: items-v3-api-stage
@@ -53,6 +66,16 @@ jobs:
           # Kept by the ECR lifecycle policy, which would otherwise expire the
           # image this function runs once ten newer ones exist.
           env_tag: env.stage
+
+      # Fails the job when the service does not answer, which holds back the
+      # production deploy. The key is the deploy's own, a secret of this
+      # job's environment that terraform/github keeps.
+      - name: Smoke test
+        if: ${{ !inputs.skip_smoke_test }}
+        env:
+          DEPLOY_TAG: ${{ inputs.deploy_tag }}
+          ITEMS_API_KEY: ${{ secrets.ITEMS_V3_SMOKE_TEST_KEY }}
+        run: items_v3/scripts/smoke_test.sh https://api-stage.wellcomecollection.org/catalogue "$DEPLOY_TAG"
 
   deploy-items-v3-lambda-prod:
     runs-on: ubuntu-latest
@@ -70,6 +93,7 @@ jobs:
       name: items-v3-prod
       url: https://api.wellcomecollection.org/catalogue/management/items-v3/manifest
     steps:
+      - uses: actions/checkout@v7
       - uses: wellcomecollection/.github/.github/actions/deploy-lambda-image@main
         with:
           lambda_name: items-v3-api-prod
@@ -78,3 +102,12 @@ jobs:
           deploy_tag: ${{ inputs.deploy_tag }}
           role_to_assume: ${{ secrets.ITEMS_V3_CI_ROLE_ARN }}
           env_tag: env.prod
+
+      # Marks the deploy failed when the service does not answer. The function
+      # has updated by then, and nothing rolls it back.
+      - name: Smoke test
+        if: ${{ !inputs.skip_smoke_test }}
+        env:
+          DEPLOY_TAG: ${{ inputs.deploy_tag }}
+          ITEMS_API_KEY: ${{ secrets.ITEMS_V3_SMOKE_TEST_KEY }}
+        run: items_v3/scripts/smoke_test.sh https://api.wellcomecollection.org/catalogue "$DEPLOY_TAG"

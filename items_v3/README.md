@@ -342,6 +342,22 @@ goes to `items-v3-api-prod` once someone on the team approves the deploy.
 Both gateways route `/catalogue/v3/works/{workId}/items` and
 `/catalogue/management/items-v3/manifest` to their Lambda.
 
+Each deploy ends with [`scripts/smoke_test.sh`](scripts/smoke_test.sh), run
+against the environment's public host. It fails the deploy unless the manifest
+reports the commit that was deployed, the items route refuses a request with
+no API key, and the same route with a key reaches the handler. The last check
+asks for a work id that cannot exist and expects the handler's `404`, so it
+does not depend on what the service reads. A fourth check is a placeholder:
+it asks for a work that has items and expects the skeleton's `500`. It fails
+on the first deploy of a handler that serves items, and is to be replaced
+then with a check of the response's shape. A failure on stage stops the
+production deploy being offered. The key is the deploy's own, in the items
+usage plan, and reaches the job as a secret of its GitHub environment that
+`terraform/github` copies from Secrets Manager, so the stage job cannot read
+the production key. A manual run can skip
+the check with `skip_smoke_test`, for a rollback while stage is failing it
+for another reason.
+
 ```sh
 uv sync --all-groups
 uv run pytest
