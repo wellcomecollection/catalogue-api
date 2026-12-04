@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
-from folio_inventory.access_rules import notes
+from folio_inventory.access_rules import AccessResult, notes
 from folio_inventory.locations import (
     CLOSED_STORES,
     CLOSED_STORES_LABEL,
@@ -21,7 +21,7 @@ from models import (
     FolioItemState,
     Items,
 )
-from update import updated_items
+from update import is_requestable, updated_items
 
 NOW = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
 LIBRARY_SLOTS = [
@@ -206,3 +206,21 @@ def test_items_keep_catalogue_order() -> None:
     updated = update(items, [folio_state("a"), folio_state("b")])
 
     assert [i["id"] for i in updated] == ["cat-b", "cat-None", "cat-a"]
+
+
+@pytest.mark.parametrize(
+    ("method", "status", "requestable"),
+    [
+        ("OnlineRequest", "Open", True),
+        ("OnlineRequest", "OpenWithAdvisory", True),
+        ("OnlineRequest", "Restricted", True),
+        # v2 counts this as requestable; no FOLIO rule produces it.
+        ("OnlineRequest", None, False),
+        ("OnlineRequest", "TemporarilyUnavailable", False),
+        ("ManualRequest", "Open", False),
+    ],
+)
+def test_requestable_is_an_online_request_with_a_requestable_status(
+    method: str, status: str | None, requestable: bool
+) -> None:
+    assert is_requestable(AccessResult(method, status, None)) is requestable

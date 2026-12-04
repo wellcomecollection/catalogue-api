@@ -12,8 +12,9 @@ from display import access_condition
 from items import FOLIO_ITEM, identifier_values
 from models import Availability, FolioItemState
 
-# The statuses a reader can request online (DisplayItemOps.isRequestable).
-REQUESTABLE_STATUSES = {None, "Open", "OpenWithAdvisory", "Restricted"}
+# v2's requestable statuses (DisplayItemOps.isRequestable), less its "no status":
+# FOLIO statuses come from our own table, so a missing one is a gap, not a yes.
+REQUESTABLE_STATUSES = {"Open", "OpenWithAdvisory", "Restricted"}
 
 # For an item suppressed or Order closed since the last reindex.
 NOT_REQUESTABLE = AccessResult(method="NotRequestable", status=None, note=None)

@@ -266,8 +266,10 @@ For each item:
 The new condition replaces the access conditions on the item's physical
 locations. As in v2, a location is never added, so an item with no physical
 location is left as indexed. An item gains `availableDates` when its method is
-online request and its status is open, open with advisory, restricted or none,
-which is v2's rule.
+online request and its status is open, open with advisory or restricted. This
+is v2's rule, except that v2 also counts an online request with no status. The
+decision table gives every online request a status, so one without would be a
+gap in the table, and it gets no dates.
 
 The package returns access method and status types such as `OnlineRequest`.
 `src/display.py` maps them to the ids and labels the index holds, copied from
