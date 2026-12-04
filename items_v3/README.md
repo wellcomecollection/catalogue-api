@@ -332,13 +332,14 @@ availability path at two FOLIO calls.
 
 ## What is built so far
 
-`src/handler.py` is a skeleton. It answers the manifest, and it routes the
-items path without reading the index or FOLIO: a malformed work id is a `404`
-and any other is a `500`, so that nothing takes the skeleton's answer for a
-work with no items.
-
-The handler does not call `fetch_availability` or `updated_items` yet
-([platform#6961](https://github.com/wellcomecollection/platform/issues/6961)).
+`src/handler.py` answers the manifest and serves a work's items
+([platform#6961](https://github.com/wellcomecollection/platform/issues/6961)):
+it calls `fetch_availability`, passes the result to `updated_items` and returns
+the list as an `ItemsList` with `public, max-age=10`. A malformed or unknown work
+id is a `404` and a deleted or merged work a `410`, with v2's descriptions. Any
+other failure, including a failed FOLIO or Content API call, is logged and
+answered with a `500` until the degraded responses described above are built
+([platform#6656](https://github.com/wellcomecollection/platform/issues/6656)).
 
 CI builds the image from `lambda.Dockerfile` and publishes it on a merge to
 main, and then deploys it to the `items-v3-api-stage` Lambda. The same image

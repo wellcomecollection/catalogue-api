@@ -2,15 +2,24 @@
 
 import importlib
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
+from folio_inventory.locations import (
+    CLOSED_STORES,
+    CLOSED_STORES_LABEL,
+    ResolvedLocation,
+)
+from folio_inventory.models import FolioEnrichedItem
 from openapi_core import OpenAPI
 from openapi_core.testing import MockRequest, MockResponse
 
 import handler
+from clients.catalogue_api import WorkGone, WorkNotFound
+from models import LIBRARY, Availability, AvailabilitySlot, FolioItemState, Items
 
 SPEC_PATH = Path(__file__).resolve().parent.parent / "spec" / "openapi.yaml"
 SERVER = "https://api.wellcomecollection.org"
@@ -19,6 +28,15 @@ ITEMS = "/v3/works/{workId}/items"
 MANIFEST = "/management/items-v3/manifest"
 
 WORK_ID = "a2222222"
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+# As the catalogue API returned it from folio-testing on 2026-12-04.
+WORK = json.loads((FIXTURES / "work_a2239muq.json").read_text())
+# The FOLIO item behind v9m3ewes, the work's first item.
+FOLIO_ITEM_ID = next(
+    i["value"]
+    for i in WORK["items"][0]["identifiers"]
+    if i["identifierType"]["id"] == "folio-item"
+)
 SHA = "0123456789abcdef0123456789abcdef01234567"
 
 
@@ -54,7 +72,91 @@ def items_path(work_id: str) -> str:
     return ITEMS.replace("{workId}", work_id)
 
 
-def test_items_are_not_served_yet(openapi: OpenAPI) -> None:
+def library_slots() -> list[AvailabilitySlot]:
+    # From today, since the handler reads the clock.
+    today = datetime.now(UTC).date()
+    days = (today + timedelta(days=i) for i in range(30))
+    return [AvailabilitySlot(f"{d}T10:00:00.000Z", f"{d}T18:00:00.000Z") for d in days]
+
+
+def requestable_state() -> FolioItemState:
+    item = FolioEnrichedItem.model_validate(
+        {
+            "id": FOLIO_ITEM_ID,
+            "status": "Available",
+            "statisticalCodes": [{"code": "ONLINE REQUEST"}],
+            "permanentLoanType": "Can circulate",
+            "location": {"location": {"code": "sgser", "libraryName": "Closed stores"}},
+        }
+    )
+    location = ResolvedLocation(CLOSED_STORES, CLOSED_STORES_LABEL)
+    return FolioItemState(item, location, held=False)
+
+
+def fetch_returning(
+    result: Availability | Exception,
+) -> Callable[..., Availability]:
+    def fetch(work_id: str, *clients: Any) -> Availability:
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    return fetch
+
+
+@pytest.fixture
+def no_clients(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The fetch is faked, so the clients are never used; don't build them from env.
+    for name in ("catalogue_api_client", "folio_client", "content_api_client"):
+        monkeypatch.setattr(handler.runtime, name, lambda: None)
+
+
+@pytest.mark.usefixtures("no_clients")
+def test_a_work_s_items_are_served_in_the_spec_s_shape(
+    openapi: OpenAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    availability = Availability(
+        items=Items(WORK["items"], {FOLIO_ITEM_ID: requestable_state()}),
+        opening_times={LIBRARY: library_slots()},
+    )
+    monkeypatch.setattr(handler, "fetch_availability", fetch_returning(availability))
+
+    result = invoke(ITEMS, WORK["id"])
+
+    assert result["statusCode"] == 200
+    assert result["headers"]["Cache-Control"] == "public, max-age=10"
+    body = json.loads(result["body"])
+    assert body["type"] == "ItemsList"
+    assert body["totalResults"] == len(WORK["items"]) == 3
+    assert [i.get("id") for i in body["results"]] == ["v9m3ewes", "kjvkk3vx", None]
+    assert body["results"][0]["availableDates"]
+    assert_contract(openapi, result, items_path(WORK["id"]))
+
+
+@pytest.mark.usefixtures("no_clients")
+@pytest.mark.parametrize(
+    ("error", "status"),
+    [(WorkNotFound(WORK_ID), 404), (WorkGone(WORK_ID), 410)],
+    ids=["not-found", "gone"],
+)
+def test_a_work_that_is_not_visible_is_answered_as_v2_does(
+    openapi: OpenAPI, monkeypatch: pytest.MonkeyPatch, error: Exception, status: int
+) -> None:
+    monkeypatch.setattr(handler, "fetch_availability", fetch_returning(error))
+
+    result = invoke(ITEMS, WORK_ID)
+
+    assert result["statusCode"] == status
+    assert_contract(openapi, result, items_path(WORK_ID))
+
+
+@pytest.mark.usefixtures("no_clients")
+def test_an_unexpected_failure_is_the_spec_s_500(
+    openapi: OpenAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    error = RuntimeError("catalogue API returned 503")
+    monkeypatch.setattr(handler, "fetch_availability", fetch_returning(error))
+
     result = invoke(ITEMS, WORK_ID)
 
     assert result["statusCode"] == 500
