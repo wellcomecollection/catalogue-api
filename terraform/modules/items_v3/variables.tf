@@ -19,6 +19,6 @@ variable "environment_variables" {
 }
 
 variable "folio_settings" {
-  type        = bool
-  default     = false
+  type    = bool
+  default = false
 }
