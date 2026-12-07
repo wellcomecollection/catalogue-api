@@ -123,8 +123,8 @@ def work_items(
     availability = fetch_availability(
         work_id,
         catalogue,
-        folio,
-        NoOpeningTimes(),  # type: ignore[arg-type]
+        lambda: folio,
+        NoOpeningTimes,  # type: ignore[arg-type]
         Deadline(5),
     )
     return availability.items

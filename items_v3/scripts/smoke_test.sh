@@ -63,10 +63,10 @@ reaches_handler_with_key() {
   [ "$status" = 404 ] && [[ "$description" == "Work not found"* ]]
 }
 
-# A placeholder until the Lambda has its upstreams' settings and FOLIO
-# credentials (platform#6962): without them the handler answers a known work with
-# its own 500. It fails on the first deploy that serves items, so that this is
-# replaced with a check of the items' shape.
+# A placeholder until the Lambda has its catalogue API settings: without them the
+# handler answers a known work with its own 500. It fails on the first deploy
+# that serves items, degraded or not (FOLIO's settings are platform#6962), so
+# that this is replaced with a check of the items' shape.
 answers_without_upstreams() {
   get -H "x-api-key: $ITEMS_API_KEY" "$known_work_url"
   description=$(field .description)

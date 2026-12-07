@@ -51,13 +51,17 @@ def _submit[T](
 
 def folio_states(
     catalogue_work: dict[str, Any],
-    folio: FolioClient,
+    folio_client: Callable[[], FolioClient],
     pool: ThreadPoolExecutor,
     deadline: Deadline,
 ) -> dict[str, FolioItemState]:
     """The FOLIO state of each catalogue item FOLIO holds. A merged work can carry
     several FOLIO instances, so they are all fetched together. Both calls need only
-    the instance ids, so they run in parallel."""
+    the instance ids, so they run in parallel.
+
+    The client is built only once there is something to ask FOLIO, so a work with
+    no FOLIO ids needs no FOLIO settings, and missing settings degrade like any
+    other FOLIO failure."""
     instance_ids = identifier_values(catalogue_work, FOLIO_INSTANCE)
     # Only items the index has: the update never adds an item FOLIO gained since.
     catalogue_item_uuids = {
@@ -67,6 +71,7 @@ def folio_states(
     }
     if not instance_ids or not catalogue_item_uuids:
         return {}
+    folio = folio_client()
 
     records = _submit(
         pool, lambda: folio.items_and_holdings(instance_ids), deadline, FOLIO
@@ -101,8 +106,8 @@ def folio_states(
 def fetch_availability(
     work_id: str,
     catalogue: CatalogueApiClient,
-    folio: FolioClient,
-    content: ContentApiClient,
+    folio_client: Callable[[], FolioClient],
+    content_client: Callable[[], ContentApiClient],
     deadline: Deadline,
 ) -> Availability:
     """The work's items, their FOLIO state and the opening times, by the deadline.
@@ -111,11 +116,15 @@ def fetch_availability(
     catalogue and FOLIO calls rather than after them, as v2 does. The work is the
     one thing the response can't do without, so a failure to read it raises, as
     WorkNotFound or WorkGone where the handler answers 404 or 410. A FOLIO or
-    content API failure, or one that runs out of time, degrades instead.
+    content API failure, or one that runs out of time, degrades instead. Their
+    clients are passed as factories so that includes failing to build them, as
+    when their settings are missing.
     """
     pool = ThreadPoolExecutor(max_workers=4)
     try:
-        opening_times = _submit(pool, content.opening_times, deadline, CONTENT_API)
+        opening_times = _submit(
+            pool, lambda: content_client().opening_times(), deadline, CONTENT_API
+        )
         work = _submit(
             pool, lambda: catalogue.visible_work(work_id), deadline, CATALOGUE_API
         )
@@ -123,7 +132,7 @@ def fetch_availability(
 
         states: dict[str, FolioItemState] | None
         try:
-            states = folio_states(catalogue_work, folio, pool, deadline)
+            states = folio_states(catalogue_work, folio_client, pool, deadline)
         except Exception as error:
             _log_degraded(FOLIO, error)
             states = None

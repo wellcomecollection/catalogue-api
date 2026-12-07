@@ -77,8 +77,9 @@ def _items(work_id: str) -> dict:
         availability = fetch_availability(
             work_id,
             runtime.catalogue_api_client(),
-            runtime.folio_client(),
-            runtime.content_api_client(),
+            # Factories: a FOLIO or content API client that can't be built degrades.
+            runtime.folio_client,
+            runtime.content_api_client,
             deadline,
         )
     except WorkNotFound:

@@ -109,7 +109,18 @@ def hang() -> Iterator[Callable[[], None]]:
 
 
 def fetch(fakes: Fakes, seconds: float = 5) -> Availability:
-    return fetch_availability(WORK_ID, fakes, fakes, fakes, Deadline(seconds))  # type: ignore[arg-type]
+    return fetch_availability(
+        WORK_ID,
+        fakes,  # type: ignore[arg-type]
+        lambda: fakes,  # type: ignore[arg-type, return-value]
+        lambda: fakes,  # type: ignore[arg-type, return-value]
+        Deadline(seconds),
+    )
+
+
+def unconfigured() -> Any:
+    # As runtime's factories do when a setting is missing.
+    raise KeyError("OKAPI_URL")
 
 
 def test_a_full_fetch(fakes: Fakes) -> None:
@@ -247,3 +258,44 @@ def test_a_hung_catalogue_api_call_raises_by_the_deadline(
     with pytest.raises(TimeoutError):
         fetch(fakes, seconds=0.3)
     assert time.monotonic() - start < 1
+
+
+def test_missing_folio_settings_degrade_like_a_folio_failure(fakes: Fakes) -> None:
+    result = fetch_availability(
+        WORK_ID,
+        fakes,  # type: ignore[arg-type]
+        unconfigured,
+        lambda: fakes,  # type: ignore[arg-type, return-value]
+        Deadline(5),
+    )
+
+    assert result.items == Items([CATALOGUE_ITEM], folio_states=None)
+    assert result.opening_times == OPENING_TIMES
+
+
+def test_a_work_without_folio_ids_needs_no_folio_settings(fakes: Fakes) -> None:
+    fakes.outcomes["visible_work"] = [{**WORK, "identifiers": []}]
+
+    result = fetch_availability(
+        WORK_ID,
+        fakes,  # type: ignore[arg-type]
+        unconfigured,
+        lambda: fakes,  # type: ignore[arg-type, return-value]
+        Deadline(5),
+    )
+
+    # Not degraded: there was nothing to ask FOLIO.
+    assert result.items.folio_states == {}
+
+
+def test_missing_content_api_settings_leave_no_opening_times(fakes: Fakes) -> None:
+    result = fetch_availability(
+        WORK_ID,
+        fakes,  # type: ignore[arg-type]
+        lambda: fakes,  # type: ignore[arg-type, return-value]
+        unconfigured,
+        Deadline(5),
+    )
+
+    assert result.opening_times is None
+    assert result.items.folio_states is not None

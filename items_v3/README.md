@@ -76,7 +76,9 @@ Metrics and alarms on degraded responses are still to be decided.
 is cached as normal.
 
 A `500` therefore means the work could not be read in time or the service
-itself failed. The handler logs the exception and answers with the spec's
+itself failed. The FOLIO and Content API clients are built only when they are
+needed, so missing settings for either degrade like any other failure of that
+upstream, and a work with no FOLIO ids needs no FOLIO settings at all. The handler logs the exception and answers with the spec's
 error body, rather than raising and leaving the gateway to answer `502`.
 
 Each call is retried once if it fails in a way a second attempt might not:
@@ -364,10 +366,10 @@ no API key, and the same route with a key reaches the handler. The last check
 asks for a work id that cannot exist and expects the handler's `404`, so it
 does not depend on what the service reads. A fourth check is a placeholder:
 it asks for a work that has items and expects the handler's own `500`, which
-it answers until the Lambda has its upstreams' settings and FOLIO credentials
-([platform#6962](https://github.com/wellcomecollection/platform/issues/6962)).
-It fails on the first deploy that serves items, and is to be replaced then
-with a check of the response's shape. A failure on stage stops the
+it answers until the Lambda has its catalogue API settings. It fails on the
+first deploy that serves items, even degraded for want of FOLIO's settings
+([platform#6962](https://github.com/wellcomecollection/platform/issues/6962)),
+and is to be replaced then with a check of the response's shape. A failure on stage stops the
 production deploy being offered. The key is the deploy's own, in the items
 usage plan, and reaches the job as a secret of its GitHub environment that
 `terraform/github` copies from Secrets Manager, so the stage job cannot read
