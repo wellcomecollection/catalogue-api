@@ -12,9 +12,11 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 
 # Install uv, and git for the folio-inventory dependency, which is pinned to a
-# catalogue-pipeline commit.
+# catalogue-pipeline commit. The base pins its AL2023 release, so take the latest
+# packages to include security fixes.
 RUN pip install --no-cache-dir uv==0.13.7 \
-    && dnf install -y git && dnf clean all
+    && dnf upgrade -y --releasever=latest \
+    && dnf install -y --releasever=latest git && dnf clean all
 
 # Install dependencies before the source, so the layer survives source changes.
 # --locked fails the build if uv.lock is out of date with pyproject.toml.

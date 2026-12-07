@@ -5,6 +5,9 @@ FROM public.ecr.aws/lambda/python:${pythonversion} AS identifiers
 
 LABEL maintainer="Wellcome Collection <digital@wellcomecollection.org>"
 
+# The base pins its AL2023 release, so take the latest packages to include security fixes.
+RUN dnf upgrade -y --releasever=latest && dnf clean all
+
 # Set working directory
 WORKDIR /app
 
