@@ -12,3 +12,13 @@ variable "error_alarm_topic_arn" {
   default     = null
   description = "SNS topic that routes Lambda error alarms to Slack via the monitoring stack. No alarm without it."
 }
+
+variable "environment_variables" {
+  type    = map(string)
+  default = {}
+}
+
+variable "folio_settings" {
+  type        = bool
+  default     = false
+}

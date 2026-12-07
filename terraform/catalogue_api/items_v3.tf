@@ -12,6 +12,17 @@ module "items_v3_stage" {
 
   environment_name = "stage"
   image_uri        = data.aws_ecr_image.items_v3.image_uri
+
+  environment_variables = {
+    CATALOGUE_API_URL = "https://catalogue.api-stage.wellcomecollection.org/catalogue/v2"
+    # FOLIO works are only in the catalogue API's folio-testing preview until cutover.
+    CATALOGUE_API_ELASTIC_CLUSTER = "folio-testing"
+    CONTENT_API_URL               = "https://content.api-stage.wellcomecollection.org/content/v0"
+  }
+
+  # The values are set by hand (modules/items_v3/folio.tf, platform#6962). Until
+  # then the service degrades to the items as indexed.
+  folio_settings = true
 }
 
 module "items_v3_prod" {
