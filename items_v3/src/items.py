@@ -4,10 +4,21 @@ holds, and the venues' opening times fetched alongside."""
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+import structlog
+from folio_inventory.item_status import shelved_items
+from folio_inventory.locations import ResolvedLocation, resolve_locations
+from folio_inventory.models import (
+    FolioEnrichedInstance,
+    FolioEnrichedItem,
+    parse_inventory_records,
+)
+
 from clients.catalogue_api import CatalogueApiClient
 from clients.content_api import ContentApiClient
 from folio_client import FolioClient
 from models import Availability, FolioItemState, Items
+
+logger = structlog.get_logger(__name__)
 
 FOLIO_INSTANCE = "folio-instance"
 FOLIO_ITEM = "folio-item"
@@ -21,12 +32,6 @@ def identifier_values(record: dict[str, Any], identifier_type: str) -> list[str]
     ]
 
 
-def _effective_location(item: dict[str, Any]) -> dict[str, Any]:
-    # items-and-holdings resolves temporary, then permanent, then holdings location.
-    location = (item.get("location") or {}).get("location") or {}
-    return location if isinstance(location, dict) else {}
-
-
 def work_items(
     work_id: str, catalogue: CatalogueApiClient, folio: FolioClient
 ) -> Items:
@@ -36,34 +41,38 @@ def work_items(
     catalogue_work = catalogue.visible_work(work_id)
     catalogue_items: list[dict[str, Any]] = catalogue_work.get("items", [])
 
-    # Only items the index has: the refresh never adds an item FOLIO gained since.
+    # Only items the index has: the update never adds an item FOLIO gained since.
     catalogue_item_uuids = {
         item_uuid
         for item in catalogue_items
         for item_uuid in identifier_values(item, FOLIO_ITEM)
     }
-    instances = folio.items_and_holdings(
-        identifier_values(catalogue_work, FOLIO_INSTANCE)
+    fetch = parse_inventory_records(
+        folio.items_and_holdings(identifier_values(catalogue_work, FOLIO_INSTANCE))
     )
-    folio_items = [
-        i
-        for r in instances
-        for i in r.get("items", [])
-        if i.get("id") in catalogue_item_uuids
-    ]
-    held = folio.open_request_item_ids([i["id"] for i in folio_items])
-
-    states = {}
-    for folio_item in folio_items:
-        location = _effective_location(folio_item)
-        states[folio_item["id"]] = FolioItemState(
-            status=folio_item.get("status"),
-            suppressed=bool(folio_item.get("suppressFromDiscovery", False)),
-            location_code=location.get("code"),
-            location_name=location.get("name"),
-            library_name=location.get("libraryName"),
-            held=folio_item["id"] in held,
+    for rejected in fetch.rejected:
+        # Its items keep their indexed state, as the pipeline keeps its last row.
+        logger.warning(
+            "Rejected FOLIO record",
+            work_id=work_id,
+            instance_id=rejected.instance_id,
+            reason=rejected.reason,
         )
+
+    found: dict[str, tuple[FolioEnrichedItem, ResolvedLocation | None]] = {}
+    for record in fetch.records:
+        instance = FolioEnrichedInstance.model_validate(record.data)
+        # Per instance, so a bound-with item takes its host from its own instance.
+        locations = resolve_locations(shelved_items(instance.items))
+        for item in instance.items:
+            if item.id in catalogue_item_uuids:
+                found[item.id] = (item, locations.get(item.id))
+
+    held = folio.open_request_item_ids(list(found))
+    states = {
+        item_id: FolioItemState(item, location, held=item_id in held)
+        for item_id, (item, location) in found.items()
+    }
     return Items(catalogue_items, folio_states=states)
 
 
