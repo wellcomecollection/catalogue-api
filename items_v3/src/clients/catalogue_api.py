@@ -33,7 +33,7 @@ class _NoRedirects(urllib.request.HTTPRedirectHandler):
 
 class CatalogueApiClient:
     def __init__(
-        self, base_url: str, *, elastic_cluster: str | None = None, timeout: int = 30
+        self, base_url: str, *, elastic_cluster: str | None = None, timeout: float = 30
     ):
         self.base_url = base_url.rstrip("/")
         # The catalogue API's preview cluster, until FOLIO works are its default.

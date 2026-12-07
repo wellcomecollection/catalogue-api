@@ -63,12 +63,14 @@ reaches_handler_with_key() {
   [ "$status" = 404 ] && [[ "$description" == "Work not found"* ]]
 }
 
-# A placeholder until the handler serves items. It fails on the first deploy
-# that does, so that this is replaced with a check of the items' shape.
-answers_as_skeleton() {
+# A placeholder until the Lambda has its upstreams' settings and FOLIO
+# credentials (platform#6962): without them the handler answers a known work with
+# its own 500. It fails on the first deploy that serves items, so that this is
+# replaced with a check of the items' shape.
+answers_without_upstreams() {
   get -H "x-api-key: $ITEMS_API_KEY" "$known_work_url"
   description=$(field .description)
-  [ "$status" = 500 ] && [ "$description" = "Items are not served yet" ]
+  [ "$status" = 500 ] && [ "$description" = "Internal Server Error" ]
 }
 
 retry manifest_reports_commit ||
@@ -85,6 +87,6 @@ retry reaches_handler_with_key ||
   fail "items route with the key answered $status '$description', expected the handler's 404"
 echo "items route reaches the handler with the key"
 
-retry answers_as_skeleton ||
-  fail "items route for a known work answered $status '$description', not the skeleton's 500. If the handler serves items now, replace this check with one of the response's shape"
-echo "items route answers a known work as the skeleton does"
+retry answers_without_upstreams ||
+  fail "items route for a known work answered $status '$description', not the handler's 500. If the handler serves items now, replace this check with one of the response's shape"
+echo "items route answers a known work with the handler's 500, as it does until it has its upstreams"

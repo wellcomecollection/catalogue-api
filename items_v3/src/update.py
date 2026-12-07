@@ -52,7 +52,7 @@ def updated_items(availability: Availability, now: datetime) -> list[dict[str, A
 def _update(
     item: dict[str, Any], availability: Availability, now: datetime
 ) -> dict[str, Any]:
-    states = availability.items.folio_states
+    states = availability.items.folio_states or {}
     state = next(
         (
             states[uuid]
@@ -77,7 +77,7 @@ def _update(
             for loc in locations
         ],
     }
-    if is_requestable(result):
+    if is_requestable(result) and availability.opening_times is not None:
         dates = available_dates(state, availability.opening_times, now)
         if dates is not None:
             updated["availableDates"] = [slot.to_json() for slot in dates]

@@ -14,6 +14,7 @@ import runtime
 from clients.catalogue_api import WorkGone, WorkNotFound
 from items import fetch_availability
 from logger import setup_logging
+from request_budget import Deadline
 from update import updated_items
 
 setup_logging()
@@ -23,11 +24,13 @@ logger = structlog.get_logger(__name__)
 _ITEMS = "/v3/works/{workId}/items"
 _MANIFEST = "/management/items-v3/manifest"
 
-# As the WorkId parameter in the spec.
+# A canonical id.
 _WORK_ID = re.compile(r"[a-hjkmnp-z][a-hjkmnp-z2-9]{7}")
 
 # A full response; the edge clamps longer TTLs to this anyway (README, Caching).
 CACHE_CONTROL = "public, max-age=10"
+# Without FOLIO the access conditions may be stale, so not even the edge keeps them.
+DEGRADED_CACHE_CONTROL = "no-store"
 
 # Baked into the image by CI. "unknown" matches the other services' manifests.
 BUILD_COMMIT = os.environ.get("BUILD_COMMIT") or "unknown"
@@ -69,21 +72,25 @@ def _route(resource: str | None, work_id: str | None) -> dict:
 def _items(work_id: str) -> dict:
     if not _WORK_ID.fullmatch(work_id):
         return _not_found(work_id)
+    deadline = Deadline(runtime.REQUEST_BUDGET_SECONDS)
     try:
         availability = fetch_availability(
             work_id,
             runtime.catalogue_api_client(),
             runtime.folio_client(),
             runtime.content_api_client(),
+            deadline,
         )
     except WorkNotFound:
         return _not_found(work_id)
     except WorkGone:
         return _error(410, "Gone", "This work has been deleted")
     items = updated_items(availability, datetime.now(UTC))
+    degraded = availability.items.folio_states is None
+    cache_control = DEGRADED_CACHE_CONTROL if degraded else CACHE_CONTROL
     return {
         "statusCode": 200,
-        "headers": {"Content-Type": "application/json", "Cache-Control": CACHE_CONTROL},
+        "headers": {"Content-Type": "application/json", "Cache-Control": cache_control},
         "body": json.dumps(
             {"type": "ItemsList", "totalResults": len(items), "results": items}
         ),

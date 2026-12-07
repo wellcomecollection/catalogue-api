@@ -49,11 +49,13 @@ class FolioItemState:
 class Items:
     # Every item on the work, physical and digital, as the catalogue API returns them.
     catalogue_items: list[dict[str, Any]]
-    # Keyed by FOLIO item UUID.
-    folio_states: dict[str, FolioItemState]
+    # Keyed by FOLIO item UUID. None when FOLIO couldn't be read, so every item
+    # is as indexed and the response is degraded.
+    folio_states: dict[str, FolioItemState] | None
 
 
 @dataclass(frozen=True)
 class Availability:
     items: Items
-    opening_times: OpeningTimes
+    # None when the content API couldn't be read, so no item gets dates.
+    opening_times: OpeningTimes | None

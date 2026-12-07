@@ -3,6 +3,7 @@ the two calls the availability path makes."""
 
 import json
 import logging
+import threading
 from typing import Any
 
 import pytest
@@ -174,35 +175,44 @@ def test_items_and_holdings_raises_on_an_error(okapi: FakeOkapi) -> None:
     assert e.value.status == 500
 
 
-def test_open_request_item_ids_returns_the_held_items(okapi: FakeOkapi) -> None:
+OTHER_INSTANCE = "6cf481f1-9dd8-4e9d-93e5-6281bc051b4a"
+
+
+def test_held_item_ids_are_the_items_with_open_requests_on_the_instances(
+    okapi: FakeOkapi,
+) -> None:
     okapi.routes["/circulation/requests"] = ok(
         {
             "requests": [
-                {"id": "r1", "itemId": ITEMS[1], "status": "Open - Not yet filled"}
+                {"id": "r1", "itemId": ITEMS[1], "status": "Open - Not yet filled"},
+                # A title-level request with no item yet holds nothing.
+                {"id": "r2", "instanceId": INSTANCE, "status": "Open - Not yet filled"},
             ]
         }
     )
 
-    held = client_for(okapi).open_request_item_ids(ITEMS)
+    held = client_for(okapi).held_item_ids([INSTANCE, OTHER_INSTANCE])
 
     assert held == {ITEMS[1]}
     [call] = okapi.calls_to("/circulation/requests")
-    assert call.query == (f'(itemId==("{ITEMS[0]}" or "{ITEMS[1]}") and status==Open*)')
+    assert call.query == (
+        f'(instanceId==("{INSTANCE}" or "{OTHER_INSTANCE}") and status==Open*)'
+    )
 
 
-def test_open_request_item_ids_with_no_items_calls_nothing(okapi: FakeOkapi) -> None:
-    assert client_for(okapi).open_request_item_ids([]) == set()
+def test_held_item_ids_with_no_instances_calls_nothing(okapi: FakeOkapi) -> None:
+    assert client_for(okapi).held_item_ids([]) == set()
     assert okapi.calls == []
 
 
-def test_open_request_item_ids_raises_when_folio_truncates(okapi: FakeOkapi) -> None:
+def test_held_item_ids_raises_when_folio_truncates(okapi: FakeOkapi) -> None:
     # Queued requests on one item can fill the page and hide holds on others.
     okapi.routes["/circulation/requests"] = ok(
         {"requests": [{"itemId": ITEMS[0]}], "totalRecords": 1001}
     )
 
     with pytest.raises(FolioError, match="truncated"):
-        client_for(okapi).open_request_item_ids(ITEMS)
+        client_for(okapi).held_item_ids([INSTANCE])
 
 
 def test_logs_paths_without_query_strings(
@@ -210,13 +220,13 @@ def test_logs_paths_without_query_strings(
 ) -> None:
     okapi.routes["/circulation/requests"] = ok({"requests": [], "totalRecords": 0})
     client = client_for(okapi)
-    client.open_request_item_ids(ITEMS)
+    client.held_item_ids([INSTANCE])
     okapi.valid_tokens.clear()
     # The handler's logging setup puts the root at INFO, so the call above is captured too.
     caplog.clear()
 
     with caplog.at_level(logging.INFO, logger="folio_client.client"):
-        client.open_request_item_ids(ITEMS)
+        client.held_item_ids([INSTANCE])
 
     messages = [r.getMessage() for r in caplog.records if "OKAPI GET" in r.getMessage()]
     assert messages == [
@@ -225,3 +235,21 @@ def test_logs_paths_without_query_strings(
         "OKAPI GET /circulation/requests",
     ]
     assert not any(ITEMS[0] in r.getMessage() for r in caplog.records)
+
+
+def test_parallel_first_calls_log_in_once(okapi: FakeOkapi) -> None:
+    # The fetch's two FOLIO calls start together on a cold container.
+    okapi.routes[IAH] = ok(RECORD)
+    okapi.routes["/circulation/requests"] = ok({"requests": [], "totalRecords": 0})
+    client = client_for(okapi)
+    threads = [
+        threading.Thread(target=client.items_and_holdings, args=([INSTANCE],)),
+        threading.Thread(target=client.held_item_ids, args=([INSTANCE],)),
+    ]
+
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(5)
+
+    assert okapi.logins == 1

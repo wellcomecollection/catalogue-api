@@ -134,6 +134,42 @@ def test_a_work_s_items_are_served_in_the_spec_s_shape(
 
 
 @pytest.mark.usefixtures("no_clients")
+def test_without_folio_the_items_are_as_indexed_and_not_cached(
+    openapi: OpenAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    availability = Availability(
+        items=Items(WORK["items"], folio_states=None),
+        opening_times={LIBRARY: library_slots()},
+    )
+    monkeypatch.setattr(handler, "fetch_availability", fetch_returning(availability))
+
+    result = invoke(ITEMS, WORK["id"])
+
+    assert result["statusCode"] == 200
+    assert result["headers"]["Cache-Control"] == "no-store"
+    assert json.loads(result["body"])["results"] == WORK["items"]
+    assert_contract(openapi, result, items_path(WORK["id"]))
+
+
+@pytest.mark.usefixtures("no_clients")
+def test_without_opening_times_no_item_has_dates_and_the_response_is_cached(
+    openapi: OpenAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    availability = Availability(
+        items=Items(WORK["items"], {FOLIO_ITEM_ID: requestable_state()}),
+        opening_times=None,
+    )
+    monkeypatch.setattr(handler, "fetch_availability", fetch_returning(availability))
+
+    result = invoke(ITEMS, WORK["id"])
+
+    assert result["headers"]["Cache-Control"] == "public, max-age=10"
+    results = json.loads(result["body"])["results"]
+    assert not any("availableDates" in item for item in results)
+    assert_contract(openapi, result, items_path(WORK["id"]))
+
+
+@pytest.mark.usefixtures("no_clients")
 @pytest.mark.parametrize(
     ("error", "status"),
     [(WorkNotFound(WORK_ID), 404), (WorkGone(WORK_ID), 410)],
@@ -151,10 +187,11 @@ def test_a_work_that_is_not_visible_is_answered_as_v2_does(
 
 
 @pytest.mark.usefixtures("no_clients")
-def test_an_unexpected_failure_is_the_spec_s_500(
+def test_a_failure_to_read_the_work_is_the_spec_s_500(
     openapi: OpenAPI, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    error = RuntimeError("catalogue API returned 503")
+    # Including running out of time, which the fetch raises as TimeoutError.
+    error = TimeoutError()
     monkeypatch.setattr(handler, "fetch_availability", fetch_returning(error))
 
     result = invoke(ITEMS, WORK_ID)
