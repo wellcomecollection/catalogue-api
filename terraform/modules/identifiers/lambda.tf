@@ -30,6 +30,13 @@ module "identifiers_lambda" {
       RDS_RESOURCE_ARN    = var.registry_cluster_arn
       RDS_SECRET_ARN      = var.registry_secret_arn
       RDS_ASSUME_ROLE_ARN = var.registry_read_role_arn
+      IDENTIFIERS_EXTRA_DATABASES = jsonencode({
+        for alias, registry in var.extra_registries : alias => {
+          resource_arn    = registry.cluster_arn
+          secret_arn      = registry.secret_arn
+          assume_role_arn = registry.read_role_arn
+        }
+      })
     }
   }
 }
@@ -42,7 +49,10 @@ resource "aws_iam_role_policy" "assume_registry_read" {
 
 data "aws_iam_policy_document" "assume_registry_read" {
   statement {
-    actions   = ["sts:AssumeRole"]
-    resources = [var.registry_read_role_arn]
+    actions = ["sts:AssumeRole"]
+    resources = concat(
+      [var.registry_read_role_arn],
+      [for registry in values(var.extra_registries) : registry.read_role_arn],
+    )
   }
 }

@@ -49,6 +49,7 @@ paths:
         are cached with a bounded TTL and revalidated via ETag.
       parameters:
         - $ref: '#/components/parameters/CanonicalId'
+        - $ref: '#/components/parameters/IdDatabaseParam'
       responses:
         '200':
           description: >-
@@ -102,6 +103,7 @@ paths:
         - $ref: '#/components/parameters/SourceValue'
         - $ref: '#/components/parameters/TypeParam'
         - $ref: '#/components/parameters/IncludeParam'
+        - $ref: '#/components/parameters/IdDatabaseParam'
       responses:
         '200':
           description: A mapping exists for the supplied tuple.
@@ -302,6 +304,20 @@ components:
         type: string
         enum: [siblings]
 
+    IdDatabaseParam:
+      name: idDatabase
+      in: query
+      required: false
+      description: >-
+        Alias of a non-default id-minter registry to read instead of
+        production, such as a pipeline's registry ahead of its switchover. The
+        aliases are deployment configuration, not part of the contract; an
+        unknown alias is a 400. Omit to read production. ETags carry the alias,
+        so a validator from one registry never matches another.
+      schema:
+        type: string
+      example: folio
+
   headers:
     CacheControl:
       description: >-
@@ -325,8 +341,8 @@ components:
       description: Resource unchanged since the supplied ETag (conditional GET).
     BadRequest:
       description: >-
-        Request failed gateway-level validation (e.g. canonicalId format, or an
-        unsupported type enum value).
+        Request failed gateway-level validation (e.g. canonicalId format, an
+        unsupported type enum value, or an unknown idDatabase alias).
       content:
         application/json:
           schema:

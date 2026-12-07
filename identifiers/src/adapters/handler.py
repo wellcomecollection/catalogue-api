@@ -12,7 +12,10 @@ from folio-api's `{message}` shape — see the README.
 import json
 import os
 import time
+from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 from urllib.parse import unquote
 
@@ -45,6 +48,28 @@ def _build_repo() -> Repository:
 _repo = _build_repo()
 _service = IdentifiersService(_repo)
 
+# Registries other than the default, selected per request with idDatabase
+# (wellcomecollection/platform#6658). JSON object of alias -> RDS settings.
+ID_DATABASE_PARAM = "idDatabase"
+
+
+def _extra_repo_factories() -> dict[str, Callable[[], Repository]]:
+    config: dict[str, dict[str, str]] = json.loads(
+        os.environ.get("IDENTIFIERS_EXTRA_DATABASES") or "{}"
+    )
+    if BACKEND != "rds":
+        # Locally every alias reads the seeded store.
+        return {alias: _build_repo for alias in config}
+    return {
+        alias: partial(RdsDataRepository.build, **settings)
+        for alias, settings in config.items()
+    }
+
+
+_extra_factories = _extra_repo_factories()
+# Built on first use, so a broken alias cannot stop the default path starting.
+_extra_services: dict[str, IdentifiersService] = {}
+
 _FORWARD = "/identifiers/v1/{canonicalId}"
 _REVERSE = "/identifiers/v1/by-source/{sourceSystem}/{value}"
 _SOURCE_SYSTEMS = "/identifiers/v1/source-systems"
@@ -75,6 +100,7 @@ def handler(event: dict, context: Any = None) -> dict:
         # names (or an API key sent there by mistake) never reach the logs.
         query_type=query.get("type"),
         query_include=query.get("include"),
+        query_id_database=query.get(ID_DATABASE_PARAM),
     )
     start_time = time.perf_counter()
     response = _route(event)
@@ -91,6 +117,7 @@ def _route(event: dict) -> dict:
     resource = event.get("resource")
     path_params = _decode_path_params(event.get("pathParameters"))
     query = event.get("queryStringParameters") or {}
+    id_database = query.get(ID_DATABASE_PARAM)
 
     if resource == _MANIFEST:
         # Ahead of the try: it reads two module constants and can raise nothing
@@ -103,9 +130,11 @@ def _route(event: dict) -> dict:
         if resource == _SOURCE_SYSTEMS:
             result = _service.list_source_systems()
         elif resource == _FORWARD:
-            result = _service.resolve_canonical(path_params.get("canonicalId", ""))
+            result = _service_for(id_database).resolve_canonical(
+                path_params.get("canonicalId", "")
+            )
         elif resource == _REVERSE:
-            result = _service.resolve_source(
+            result = _service_for(id_database).resolve_source(
                 source_system=path_params.get("sourceSystem", ""),
                 value=path_params.get("value", ""),
                 type_=query.get("type"),
@@ -121,7 +150,29 @@ def _route(event: dict) -> dict:
         logger.exception("Lookup failed", error=str(exc))
         return _error(500, "internalServerError", "the request could not be completed")
 
+    # The source-system list is the same for every registry, so it ignores idDatabase.
+    if resource != _SOURCE_SYSTEMS and id_database is not None and result.etag:
+        result = replace(result, etag=_scoped_etag(result.etag, id_database))
     return _ok(event, result)
+
+
+def _service_for(id_database: str | None) -> IdentifiersService:
+    if id_database is None:
+        return _service
+    if id_database not in _extra_factories:
+        raise BadRequest("badRequest", "idDatabase is not a known database alias")
+    if id_database not in _extra_services:
+        _extra_services[id_database] = IdentifiersService(
+            _extra_factories[id_database]()
+        )
+    return _extra_services[id_database]
+
+
+def _scoped_etag(etag: str, id_database: str) -> str:
+    """Put the alias inside the ETag, so validators never match across registries."""
+    weak = "W/" if etag.startswith("W/") else ""
+    opaque = etag.removeprefix("W/").strip('"')
+    return f'{weak}"{id_database}:{opaque}"'
 
 
 def _decode_path_params(raw: dict | None) -> dict[str, str]:
