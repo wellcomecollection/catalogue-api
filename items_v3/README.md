@@ -364,12 +364,17 @@ against the environment's public host. It fails the deploy unless the manifest
 reports the commit that was deployed, the items route refuses a request with
 no API key, and the same route with a key reaches the handler. The last check
 asks for a work id that cannot exist and expects the handler's `404`, so it
-does not depend on what the service reads. A fourth check is a placeholder:
-it asks for a work that has items and expects the handler's own `500`, which
-it answers until the Lambda has its catalogue API settings. It fails on the
-first deploy that serves items, even degraded for want of FOLIO's settings
-([platform#6962](https://github.com/wellcomecollection/platform/issues/6962)),
-and is to be replaced then with a check of the response's shape. A failure on stage stops the
+does not depend on what the service reads. A fourth check asks for a work
+that has items, `a2239muq`, and depends on whether the environment has its
+settings, which the workflow passes as the script's third argument. With
+`items`, on stage, it expects an `ItemsList` whose `totalResults` matches its
+non-empty `results`. A degraded response passes, since its shape is the same
+and an upstream outage is not the deploy's fault, but the job logs a warning;
+stage degrades until it has FOLIO's credentials
+([platform#6962](https://github.com/wellcomecollection/platform/issues/6962)).
+With `unconfigured`, on production, which has no settings yet, it expects the
+handler's own `500`, and fails once production serves items so that the
+workflow is moved to `items`. A failure on stage stops the
 production deploy being offered. The key is the deploy's own, in the items
 usage plan, and reaches the job as a secret of its GitHub environment that
 `terraform/github` copies from Secrets Manager, so the stage job cannot read
