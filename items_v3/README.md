@@ -399,8 +399,9 @@ FOLIO index and FOLIO. Work and item ids are the same in both indexes, so items
 are matched by id, and those without one (digital items) by their order.
 
 ```sh
-ITEMS_API_KEY=... ./parity/parity.py
-ITEMS_API_KEY=... ./parity/parity.py --work a2239muq --v2 https://api-stage.wellcomecollection.org/catalogue/v2
+export ITEMS_V2_API_KEY=... ITEMS_V3_API_KEY=...
+./parity/parity.py
+./parity/parity.py --work a2239muq --v2 https://api-stage.wellcomecollection.org/catalogue/v2
 ```
 
 It writes a Markdown report to a timestamped file in `parity/reports/`, or to
@@ -408,9 +409,18 @@ It writes a Markdown report to a timestamped file in `parity/reports/`, or to
 issue is where they are kept. Each opens with the run's time, both base URLs and
 the response times, then lists each work's differences.
 
-`ITEMS_V2_API_KEY` and `ITEMS_V3_API_KEY` override `ITEMS_API_KEY` if the two
-routes need different keys. Both requests for a work are made at once, since
-available dates depend on the time. A field that one side has and the other
+An API key works for every items route in its own environment, v2 and v3
+alike, since both are in the gateway's one items usage plan, but not in the
+other environment. The defaults compare across environments, so
+`ITEMS_V2_API_KEY` is a production key and `ITEMS_V3_API_KEY` a stage one; to
+compare within one environment, set both to its key.
+
+Both requests for a work are made at once, since available dates depend on the
+time. Both versions answering `404`, or both `410`, is parity. Any other error
+counts as an unexpected `status` difference, including one both sides share,
+so an expired key or a shared outage can't read as parity. A request that gets
+no answer at all, such as a timeout or a DNS failure, is recorded as one with
+its error, and the run carries on. Errors are left out of the response times. A field that one side has and the other
 doesn't is shown as `<absent>`, and `accessConditions` and `availableDates`
 are compared whole, so a changed condition is one difference rather than one
 per field. A work that v3 answers with `no-store` is flagged as degraded: its

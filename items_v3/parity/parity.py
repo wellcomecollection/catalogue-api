@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Diffs the items v3 service against v2 for a set of works (platform#6657).
 
-Usage: ITEMS_API_KEY=... parity.py [--works works.json] [--expected expected_differences.json]
+Usage: ITEMS_V2_API_KEY=... ITEMS_V3_API_KEY=... parity.py [--works works.json] [--expected expected_differences.json]
 
 Writes a Markdown report of every difference, with the expected ones marked by
 their reason, and exits 1 if any is unexpected. Standard library only, so it runs without the service's
@@ -37,6 +37,12 @@ ATOMIC_FIELDS = {"accessConditions", "availableDates"}
 # How an absent field is written, in the report and in expected differences.
 ABSENT = "<absent>"
 
+# Answers both versions can rightly agree on. Any other error is never parity.
+MATCHING_ERRORS = {404, 410}
+
+# A request that got no HTTP answer.
+NO_ANSWER = 0
+
 
 @dataclass
 class Response:
@@ -45,6 +51,13 @@ class Response:
     cache_control: str | None
     # From sending the request to reading the whole body.
     seconds: float
+    # Why there's no answer, when status is NO_ANSWER.
+    error: str | None = None
+
+    @property
+    def answered(self) -> bool:
+        """An answer worth comparing and timing: a 200 or one of MATCHING_ERRORS."""
+        return self.status == 200 or self.status in MATCHING_ERRORS
 
 
 @dataclass
@@ -55,10 +68,9 @@ class Difference:
     reason: str | None = None
 
 
-def fetch(base_url: str, work_id: str, api_key: str | None) -> Response:
+def fetch(base_url: str, work_id: str, api_key: str) -> Response:
     request = urllib.request.Request(f"{base_url}/works/{work_id}/items")
-    if api_key:
-        request.add_header("x-api-key", api_key)
+    request.add_header("x-api-key", api_key)
     start = time.monotonic()
     try:
         with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
@@ -79,6 +91,15 @@ def fetch(base_url: str, work_id: str, api_key: str | None) -> Response:
             body,
             error.headers.get("Cache-Control"),
             time.monotonic() - start,
+        )
+    except (OSError, ValueError) as error:
+        # No answer, or a 200 that isn't JSON: recorded so one work can't end the run.
+        return Response(
+            NO_ANSWER,
+            None,
+            None,
+            time.monotonic() - start,
+            f"{type(error).__name__}: {error}",
         )
 
 
@@ -117,9 +138,10 @@ def compare(path: list[str], v2: Any, v3: Any) -> list[Difference]:
 
 def compare_responses(v2: Response, v3: Response) -> list[Difference]:
     if v2.status != 200 or v3.status != 200:
-        if v2.status == v3.status:
+        # A shared 403 or 500 is a broken run, not parity.
+        if v2.status == v3.status and v2.status in MATCHING_ERRORS:
             return []
-        return [Difference("status", v2.status, v3.status)]
+        return [Difference("status", status(v2), status(v3))]
     return compare(
         ["items"],
         keyed_items(v2.body.get("results", [])),
@@ -167,6 +189,13 @@ def expected_reason(
     return None
 
 
+def status(response: Response) -> int | str:
+    """The status, or why there wasn't one."""
+    if response.status == NO_ANSWER:
+        return response.error or "no answer"
+    return response.status
+
+
 def show(value: Any) -> str:
     return value if value == ABSENT else json.dumps(value, ensure_ascii=False)
 
@@ -192,8 +221,11 @@ def fetch_both(
         v2_future = pool.submit(fetch, args.v2, work_id, args.v2_key)
         v3_future = pool.submit(fetch, args.v3, work_id, args.v3_key)
         v2, v3 = v2_future.result(), v3_future.result()
-    timings.v2.append(v2.seconds)
-    (timings.v3_degraded if is_degraded(v3) else timings.v3).append(v3.seconds)
+    # Errors aren't how long a reader waits for items, so they aren't timed.
+    if v2.answered:
+        timings.v2.append(v2.seconds)
+    if v3.answered:
+        (timings.v3_degraded if is_degraded(v3) else timings.v3).append(v3.seconds)
     return v2, v3
 
 
@@ -283,8 +315,8 @@ def report(
             "",
             f"#### `{result.work['id']}`, {result.work['category']}",
             "",
-            f"v2 answered {v2.status} in {v2.seconds * 1000:.0f} ms, "
-            f"v3 {v3.status} in {v3.seconds * 1000:.0f} ms.",
+            f"v2: {code(status(v2))} in {v2.seconds * 1000:.0f} ms. "
+            f"v3: {code(status(v3))} in {v3.seconds * 1000:.0f} ms.",
         ]
         if is_degraded(v3):
             lines.append(
@@ -333,9 +365,9 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    key = os.environ.get("ITEMS_API_KEY")
-    args.v2_key = os.environ.get("ITEMS_V2_API_KEY", key)
-    args.v3_key = os.environ.get("ITEMS_V3_API_KEY", key)
+    # Keys are per environment, and the defaults compare production with stage.
+    args.v2_key = os.environ["ITEMS_V2_API_KEY"]
+    args.v3_key = os.environ["ITEMS_V3_API_KEY"]
 
     works = json.loads(args.works.read_text())
     if args.work:
