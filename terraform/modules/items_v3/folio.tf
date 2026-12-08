@@ -14,8 +14,8 @@ locals {
   okapi_credentials_name = "${local.ssm_prefix}/okapi_credentials"
 
   folio_environment = var.folio_settings ? {
-    OKAPI_URL          = aws_ssm_parameter.folio["okapi_url"].value
-    OKAPI_TENANT       = aws_ssm_parameter.folio["okapi_tenant"].value
+    OKAPI_URL          = nonsensitive(aws_ssm_parameter.folio["okapi_url"].value)
+    OKAPI_TENANT       = nonsensitive(aws_ssm_parameter.folio["okapi_tenant"].value)
     OKAPI_SECRET_PARAM = local.okapi_credentials_name
   } : {}
 }
