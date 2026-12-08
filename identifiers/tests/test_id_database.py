@@ -107,7 +107,7 @@ def test_reverse_with_a_known_alias_reads_that_registry(
 
 
 @pytest.mark.usefixtures("builds")
-@pytest.mark.parametrize("alias", ["staging", ""])
+@pytest.mark.parametrize("alias", ["staging", "FOLIO"])
 def test_unknown_alias_is_400(
     alias: str, invoke: Invoke, assert_contract: AssertContract
 ) -> None:
@@ -115,6 +115,16 @@ def test_unknown_alias_is_400(
     result = invoke(FORWARD, {"canonicalId": "ka345678"}, query=query)
     assert_contract(result, "GET", FORWARD, 400, query=query)
     assert body(result)["error"] == "badRequest"
+
+
+@pytest.mark.usefixtures("builds")
+def test_empty_alias_reads_the_default_registry(
+    invoke: Invoke, assert_contract: AssertContract
+) -> None:
+    query = {"idDatabase": ""}
+    result = invoke(FORWARD, {"canonicalId": "ka345678"}, query=query)
+    assert_contract(result, "GET", FORWARD, 200, query=query)
+    assert result == invoke(FORWARD, {"canonicalId": "ka345678"})
 
 
 @pytest.mark.usefixtures("builds")

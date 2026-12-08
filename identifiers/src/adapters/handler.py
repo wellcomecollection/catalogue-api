@@ -113,7 +113,7 @@ def handler(event: dict, context: Any = None) -> dict:
         # names (or an API key sent there by mistake) never reach the logs.
         query_type=query.get("type"),
         query_include=query.get("include"),
-        query_id_database=_loggable_alias(query.get(ID_DATABASE_PARAM)),
+        query_id_database=_loggable_alias(query.get(ID_DATABASE_PARAM) or None),
     )
     start_time = time.perf_counter()
     response = _route(event)
@@ -130,7 +130,8 @@ def _route(event: dict) -> dict:
     resource = event.get("resource")
     path_params = _decode_path_params(event.get("pathParameters"))
     query = event.get("queryStringParameters") or {}
-    id_database = query.get(ID_DATABASE_PARAM)
+    # An empty value reads the default, so consumers can leave it blank in config.
+    id_database = query.get(ID_DATABASE_PARAM) or None
 
     if resource == _MANIFEST:
         # Ahead of the try: it reads two module constants and can raise nothing

@@ -242,9 +242,9 @@ Forward and reverse lookups take an optional `idDatabase` query parameter naming
 another registry to read instead of the default. The aliases come from the
 `IDENTIFIERS_EXTRA_DATABASES` environment variable, a JSON object of alias to
 `resource_arn`, `secret_arn` and optional `assume_role_arn`, set from
-`extra_registries` in `terraform/identifiers/main.tf`. An unknown alias is a
-`400`. Each alias's repository is built on its first request, so a broken alias
-fails only its own requests.
+`extra_registries` in `terraform/identifiers/main.tf`. An empty value reads the
+default, and an unknown alias is a `400`. Each alias's repository is built on its
+first request, so a broken alias fails only its own requests.
 
 Today `folio` reads the FOLIO pipeline's registry (`2026-10-20`), so the toggled
 FOLIO requesting and items flows can resolve `folio-item` UUIDs in production
