@@ -387,6 +387,62 @@ uv sync --all-groups
 uv run pytest
 ```
 
+## Comparing with v2
+
+[`parity/parity.py`](parity/parity.py) asks v2 and v3 for the items of each
+work in [`parity/works.json`](parity/works.json) and prints where they differ
+([platform#6657](https://github.com/wellcomecollection/platform/issues/6657)).
+Unit tests show the service does what we meant; this shows it agrees with the
+Scala service on real works, which is what the cutover rests on. By default it
+compares production's v2, which reads Sierra, with stage's v3, which reads the
+FOLIO index and FOLIO. Work and item ids are the same in both indexes, so items
+are matched by id, and those without one (digital items) by their order.
+
+```sh
+ITEMS_API_KEY=... ./parity/parity.py
+ITEMS_API_KEY=... ./parity/parity.py --work a2239muq --v2 https://api-stage.wellcomecollection.org/catalogue/v2
+```
+
+It writes a Markdown report to a timestamped file in `parity/reports/`, or to
+`--output`, ready to paste into the issue. Reports are git-ignored, since the
+issue is where they are kept. Each opens with the run's time, both base URLs and
+the response times, then lists each work's differences.
+
+`ITEMS_V2_API_KEY` and `ITEMS_V3_API_KEY` override `ITEMS_API_KEY` if the two
+routes need different keys. Both requests for a work are made at once, since
+available dates depend on the time. A field that one side has and the other
+doesn't is shown as `<absent>`, and `accessConditions` and `availableDates`
+are compared whole, so a changed condition is one difference rather than one
+per field. A work that v3 answers with `no-store` is flagged as degraded: its
+items are as indexed, so its differences say nothing about the live update.
+
+Every difference is either a bug or a divergence we agreed to, and the agreed
+ones go in [`parity/expected_differences.json`](parity/expected_differences.json)
+so they don't hide the rest. Each entry has a `reason` and a `path`, where `*`
+matches one segment and `**` any number, and can narrow itself with `works` (a
+list of ids) and with `v2` and `v3` values, which match if the actual value has
+every field they name:
+
+```json
+{
+  "reason": "Suppressed in FOLIO since the last reindex: not requestable (platform#6589)",
+  "path": "items.*.locations.*.accessConditions",
+  "works": ["<work id>"],
+  "v3": [{ "method": { "id": "not-requestable" } }]
+}
+```
+
+The script exits `1` if any difference is unexpected. `--quiet` leaves the
+values of the expected ones out of the report.
+
+It also times each request, from sending it to reading the whole body, and
+the report gives the median, 95th percentile and slowest for each version. v3's
+degraded answers are summarised apart, since they skip FOLIO's calls or wait
+out its timeout. `--repeat N` asks for each work N times for a steadier
+figure, comparing only the first answers. The first request to a cold Lambda
+includes its start-up, and the two versions run on different infrastructure,
+so the figures compare what a reader would wait for, not the code alone.
+
 ## Checking the spec
 
 ```sh
