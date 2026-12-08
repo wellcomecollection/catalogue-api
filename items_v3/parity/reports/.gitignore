@@ -1,0 +1,3 @@
+# Run reports go on the GitHub issue, not in the repo.
+*
+!.gitignore
