@@ -442,7 +442,8 @@ Revalidation is a cheap `304` until the returned set actually grows. The bare
 reverse lookup is immutable once minted, so it is cached hard (long TTL, no
 ETag); forward and `include=siblings` carry the mutable set (bounded TTL + ETag).
 A request with `idDatabase` gets the alias inside its ETag (`W/"folio:2-…"`), so a
-validator from one registry never revalidates against another.
+validator from one registry never revalidates against another, and a 300 second
+TTL on every lookup, since an aliased registry can be respun.
 
 ## Prototype defaults (chosen to run; **not** contract decisions)
 

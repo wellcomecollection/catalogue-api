@@ -1,9 +1,13 @@
 """Per-request registry selection with the idDatabase query parameter."""
 
+import inspect
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
+import structlog
 from conftest import AssertContract, Invoke, body
+from structlog.typing import EventDict
 
 from adapters import handler
 from core.models import SourceRow
@@ -177,3 +181,55 @@ def test_rds_aliases_come_from_the_environment(
     assert calls == [
         {"resource_arn": "cluster", "secret_arn": "secret", "assume_role_arn": "role"}
     ]
+
+
+def test_configured_keys_match_the_build_signature(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The keys lambda.tf writes; a renamed build() parameter must fail here.
+    monkeypatch.setattr(handler, "BACKEND", "rds")
+    monkeypatch.setenv(
+        "IDENTIFIERS_EXTRA_DATABASES",
+        '{"folio": {"resource_arn": "cluster", "secret_arn": "secret",'
+        ' "assume_role_arn": "role"}}',
+    )
+    factory = handler._extra_repo_factories()["folio"]
+    inspect.signature(handler.RdsDataRepository.build).bind(**factory.keywords)  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("raw", ["not json", '["folio"]', '{"folio": "cluster"}'])
+def test_malformed_alias_config_leaves_only_the_default(
+    raw: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("IDENTIFIERS_EXTRA_DATABASES", raw)
+    assert handler._extra_repo_factories() == {}
+
+
+@pytest.mark.usefixtures("builds")
+def test_aliased_bare_reverse_gets_the_short_ttl(invoke: Invoke) -> None:
+    path = {"sourceSystem": "sierra-item-number", "value": "i17777"}
+    default = invoke(REVERSE, path, query={"type": "Item"})
+    aliased = invoke(REVERSE, path, query={"type": "Item", "idDatabase": "folio"})
+    assert default["headers"]["Cache-Control"] == "public, max-age=86400"
+    assert aliased["headers"]["Cache-Control"] == "public, max-age=300"
+    assert "ETag" not in aliased["headers"]
+
+
+@pytest.fixture
+def logs() -> Iterator[list[EventDict]]:
+    with structlog.testing.capture_logs(
+        processors=[structlog.contextvars.merge_contextvars]
+    ) as entries:
+        yield entries
+
+
+@pytest.mark.usefixtures("builds")
+@pytest.mark.parametrize(
+    ("sent", "logged"), [("folio", "folio"), ("an-api-key", "unknown")]
+)
+def test_only_configured_aliases_are_logged(
+    sent: str, logged: str, invoke: Invoke, logs: list[EventDict]
+) -> None:
+    invoke(FORWARD, {"canonicalId": "ka345678"}, query={"idDatabase": sent})
+    completed = [e for e in logs if e["event"] == "Request completed"]
+    assert [e["query_id_database"] for e in completed] == [logged]

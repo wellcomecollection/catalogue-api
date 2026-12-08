@@ -25,7 +25,13 @@ from adapters.logger import setup_logging
 from adapters.rds_data_repo import RdsDataRepository
 from adapters.sqlite_repo import SqliteRepository, build_seeded_connection
 from core.repository import Repository
-from core.service import BadRequest, IdentifiersService, LookupResult, NotFound
+from core.service import (
+    FORWARD_MAX_AGE,
+    BadRequest,
+    IdentifiersService,
+    LookupResult,
+    NotFound,
+)
 
 setup_logging()
 logger = structlog.get_logger(__name__)
@@ -54,9 +60,16 @@ ID_DATABASE_PARAM = "idDatabase"
 
 
 def _extra_repo_factories() -> dict[str, Callable[[], Repository]]:
-    config: dict[str, dict[str, str]] = json.loads(
-        os.environ.get("IDENTIFIERS_EXTRA_DATABASES") or "{}"
-    )
+    try:
+        config: dict[str, dict[str, str]] = json.loads(
+            os.environ.get("IDENTIFIERS_EXTRA_DATABASES") or "{}"
+        )
+        if not all(isinstance(settings, dict) for settings in config.values()):
+            raise ValueError("every alias must map to an object")
+    except (ValueError, AttributeError):
+        # Bad alias config must not take the default registry down with it.
+        logger.exception("Ignoring malformed IDENTIFIERS_EXTRA_DATABASES")
+        return {}
     if BACKEND != "rds":
         # Locally every alias reads the seeded store.
         return {alias: _build_repo for alias in config}
@@ -100,7 +113,7 @@ def handler(event: dict, context: Any = None) -> dict:
         # names (or an API key sent there by mistake) never reach the logs.
         query_type=query.get("type"),
         query_include=query.get("include"),
-        query_id_database=query.get(ID_DATABASE_PARAM),
+        query_id_database=_loggable_alias(query.get(ID_DATABASE_PARAM)),
     )
     start_time = time.perf_counter()
     response = _route(event)
@@ -151,8 +164,8 @@ def _route(event: dict) -> dict:
         return _error(500, "internalServerError", "the request could not be completed")
 
     # The source-system list is the same for every registry, so it ignores idDatabase.
-    if resource != _SOURCE_SYSTEMS and id_database is not None and result.etag:
-        result = replace(result, etag=_scoped_etag(result.etag, id_database))
+    if resource != _SOURCE_SYSTEMS and id_database is not None:
+        result = _scoped(result, id_database)
     return _ok(event, result)
 
 
@@ -168,11 +181,23 @@ def _service_for(id_database: str | None) -> IdentifiersService:
     return _extra_services[id_database]
 
 
-def _scoped_etag(etag: str, id_database: str) -> str:
-    """Put the alias inside the ETag, so validators never match across registries."""
-    weak = "W/" if etag.startswith("W/") else ""
-    opaque = etag.removeprefix("W/").strip('"')
-    return f'{weak}"{id_database}:{opaque}"'
+def _scoped(result: LookupResult, id_database: str) -> LookupResult:
+    """Alias-scope the ETag and cap the TTL, since an aliased registry can be respun."""
+    etag = result.etag
+    if etag is not None:
+        weak = "W/" if etag.startswith("W/") else ""
+        opaque = etag.removeprefix("W/").strip('"')
+        etag = f'{weak}"{id_database}:{opaque}"'
+    return replace(
+        result, etag=etag, cache_control=f"public, max-age={FORWARD_MAX_AGE}"
+    )
+
+
+def _loggable_alias(id_database: str | None) -> str | None:
+    """Only configured aliases are logged, so a mistaken secret never is."""
+    if id_database is None or id_database in _extra_factories:
+        return id_database
+    return "unknown"
 
 
 def _decode_path_params(raw: dict | None) -> dict[str, str]:
