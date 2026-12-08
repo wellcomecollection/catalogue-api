@@ -2,6 +2,7 @@
 
 import inspect
 from collections.abc import Iterator
+from functools import partial
 from typing import Any
 
 import pytest
@@ -194,7 +195,8 @@ def test_configured_keys_match_the_build_signature(
         ' "assume_role_arn": "role"}}',
     )
     factory = handler._extra_repo_factories()["folio"]
-    inspect.signature(handler.RdsDataRepository.build).bind(**factory.keywords)  # type: ignore[attr-defined]
+    assert isinstance(factory, partial)
+    inspect.signature(handler.RdsDataRepository.build).bind(**factory.keywords)
 
 
 @pytest.mark.parametrize("raw", ["not json", '["folio"]', '{"folio": "cluster"}'])
