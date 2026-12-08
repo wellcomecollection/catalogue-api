@@ -33,15 +33,13 @@ Two paths run in parallel:
   the instance ids, so they run in parallel. One asks FOLIO for the current
   state of the items on those instances: status, location and whether each is
   suppressed. The other asks for the open requests on those instances, which
-  is how the service learns that someone else holds an item. A work with no
+  is how the service learns that someone else has already requested an item. A work with no
   `folio-instance` identifier, or no item with a `folio-item` one, makes no
   FOLIO calls.
 - **The opening times path** reads the opening times of the library and of
-  deep store from the Content API, in one call. The call does not depend on
+  Deepstore from the Content API, in one call. The call does not depend on
   the work, so it starts immediately and runs alongside the availability
-  path. v2 calls the Content API once for each requestable item, after the
-  Sierra response, asking for the library and whichever of the two the item
-  needs. Asking for both up front costs nothing, even when one is not used.
+  path. Getting both locations up front costs nothing extra, even if one may not be used.
 
 When both have finished, the service combines them. Every item FOLIO
 returns takes a fresh access condition, worked out by the same rules the
@@ -55,7 +53,7 @@ The response takes as long as the slowest path, not the sum of all the calls.
 ## When an upstream fails
 
 The work is the one thing the response cannot do without. If the catalogue
-API cannot return it, the request fails with a `500`, as it does in v2. Every other
+API cannot return it, the request fails with a `500`. Every other
 upstream degrades in a set way.
 
 **FOLIO.** If either FOLIO call fails, or runs out of time, the service
@@ -63,9 +61,9 @@ returns the items as indexed, with the access conditions from the last
 indexing run and no `availableDates`, and sets `Cache-Control: no-store`.
 The body has the same shape as a full response, so the page still renders.
 The access conditions may be out of date, so an item shown as requestable
-may have been taken since the last indexing run. A reader cannot act on
+may have been requested since the last indexing run. A reader cannot act on
 that: without `availableDates` the website does not let a request be
-confirmed, and shows an error message instead, as it does in v2.
+confirmed, and shows an error message instead.
 
 The client cannot tell a degraded response from a full one, so the service
 logs a warning with the work id, the upstream that failed and the error.
@@ -96,8 +94,7 @@ whatever the origin asks for to it, so a longer `max-age` from the service
 would still be cached for ten seconds. Raising it means changing the edge
 configuration in platform-infrastructure. The contract therefore says
 `public, max-age=10` on a full response, which records what happens today,
-and `no-store` on a degraded response, which is new. A degraded v2
-response is cached like any other.
+and `no-store` on a degraded response.
 
 A cached response can be up to ten seconds old. The change most likely in
 that time is a hold placed by someone else. A reader who then requests the
@@ -158,10 +155,10 @@ login, which the two FOLIO calls share.
   with a `302`. v2 has no case for that status and returns a `500`. The
   website follows the redirect before it asks for items, so the case is rare.
 - **`availableDates` stays.** The website uses it to offer viewing dates. The
-  v2 rule that tells on site from deep store reads the Sierra location codes
+  v2 rule that tells on site from Deepstore reads the Sierra location codes
   `harop` and `hgboo`. The service takes FOLIO's equivalent to be the
-  Offsite (DS) library, which is being confirmed with Collections Information
-  ([platform#6655](https://github.com/wellcomecollection/platform/issues/6655)).
+  Offsite (DS) library, which was confirmed with Collections Information
+  ([Slack thread](https://wellcome.slack.com/archives/C08Q333CG4C/p1796124009062389)).
 - **The manifest follows v2.** The gateway exposes it at
   `/catalogue/management/items-v3/manifest`, as v2's is at
   `/catalogue/management/items/manifest`. The gateway passes the path to the
@@ -185,7 +182,7 @@ Only the items the catalogue has are updated. An item FOLIO has gained since
 the last indexing run is left out, since the update never adds an item, and its
 state is not fetched.
 
-The service reads the work through the catalogue API, as v2 does, rather than
+The service reads the work through the catalogue API rather than
 from the works index directly. The data is the same, since the API serves
 the index's document, and the API moves to each new pipeline without any change
 here. A direct read would need its own index name, secrets and API key, kept in
@@ -194,7 +191,7 @@ the VPC that reaches the cluster's private endpoint. The cost is one more hop
 and a dependency on the search service.
 
 Until the FOLIO cutover, FOLIO works are only in the `2026-10-20` pipeline,
-which the catalogue API previews as `folio-testing`. Stage passes
+which the catalogue API previews as `folio-testing`. Both stage and prod pass
 `elasticCluster=folio-testing` until then.
 
 ## A work's items
@@ -316,13 +313,41 @@ copy still uses the old one. `held_item_ids` replaces the prototype's
 `open_request_item_ids`, and queries by instance where that queried by item
 (below). The user and hold calls stay with the identity API's copy.
 
-`src/runtime.py` builds one client per Lambda container from
-`OKAPI_URL`, `OKAPI_TENANT` and `OKAPI_SECRET_PARAM`, the same settings the
-identity API uses. The parameter is a SecureString holding the service
-account's `username` and `password`, read on the first login. The client keeps
-its token for the life of the container and logs in again once on a `401`.
-The service's two FOLIO calls run in parallel, so the first login is behind a
-lock: on a cold container they share one login rather than making one each.
+`src/runtime.py` builds one client per tenant per Lambda container (below).
+The client keeps its token for the life of the container and logs in again
+once on a `401`. The service's two FOLIO calls run in parallel, so the first
+login is behind a lock: on a cold container they share one login rather than
+making one each.
+
+### Choosing a tenant
+
+FOLIO has three tenants: prod, test and dev. Both environments read prod by
+default, and a request can ask for another with `?folioTenant=test` or
+`?folioTenant=dev`, so the service can be checked against test data from
+either environment. `folioTenant=prod` is the same as leaving it out, and any
+other value is a `400`, so that a mistyped tenant doesn't quietly read
+production. The edge forwards query strings and caches on them, so a response
+for one tenant is never served for another. Only FOLIO changes: the catalogue
+index is the same whichever tenant is chosen.
+
+Each tenant's settings are SSM parameters under
+`/catalogue_api/items_v3/folio/<tenant>/`: `okapi_url`, `okapi_tenant` and
+`okapi_credentials`, a SecureString holding the service account's `username`
+and `password` as JSON. They are shared by both environments and created by
+hand, since the AWS provider this stack is locked to has no write-only value
+and a managed SecureString would read the secret back into state. The Lambda
+is given the prefix as `FOLIO_SSM_PREFIX` and may read anything under it. The
+service reads a tenant's three parameters in one call the first time a
+container uses that tenant, inside the request's deadline, and keeps the
+client for the life of the container. A tenant without its parameters
+degrades like any other FOLIO failure. A changed value reaches a container
+that already has the client only when the container is replaced, so after
+changing one, redeploy or apply to get fresh containers.
+
+The index is built from prod. Where another tenant's instance or item ids
+differ, nothing fails, but those items are returned as indexed. When the
+tenant doesn't return all of a work's FOLIO items, the service logs a
+`FOLIO items not found` warning with how many it found of how many.
 
 ### Open requests by instance
 
@@ -341,7 +366,8 @@ work, so its length does not grow with the items, and the call can run
 alongside `items_and_holdings` since it no longer waits for the item ids.
 
 FOLIO requests have carried `instanceId` since title-level requests were
-introduced, but the query has not been checked against our tenant.
+introduced. The query ran without error against the test tenant from stage
+on 2026-12-08; whether it finds every open request has not been checked.
 
 ## What is built so far
 
@@ -364,17 +390,13 @@ against the environment's public host. It fails the deploy unless the manifest
 reports the commit that was deployed, the items route refuses a request with
 no API key, and the same route with a key reaches the handler. The last check
 asks for a work id that cannot exist and expects the handler's `404`, so it
-does not depend on what the service reads. A fourth check asks for a work
-that has items, `a2239muq`, and depends on whether the environment has its
-settings, which the workflow passes as the script's third argument. With
-`items`, on stage, it expects an `ItemsList` whose `totalResults` matches its
-non-empty `results`. A degraded response passes, since its shape is the same
-and an upstream outage is not the deploy's fault, but the job logs a warning;
-stage degrades until it has FOLIO's credentials
-([platform#6962](https://github.com/wellcomecollection/platform/issues/6962)).
-With `unconfigured`, on production, which has no settings yet, it expects the
-handler's own `500`, and fails once production serves items so that the
-workflow is moved to `items`. A failure on stage stops the
+does not depend on what the service reads. A fourth asks for an unknown
+`folioTenant` and expects the handler's `400`, which shows the gateway passes
+the query string on. The last asks for a work that has items, `a2239muq`, and
+expects an `ItemsList` whose `totalResults` matches its non-empty `results`.
+A degraded response passes, since its shape is the same and an upstream
+outage is not the deploy's fault, but the job logs a warning. A failure on
+stage stops the
 production deploy being offered. The key is the deploy's own, in the items
 usage plan, and reaches the job as a secret of its GitHub environment that
 `terraform/github` copies from Secrets Manager, so the stage job cannot read

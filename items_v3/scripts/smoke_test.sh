@@ -1,23 +1,11 @@
 #!/usr/bin/env bash
 # Checks a deployed items v3 service answers through its public host.
-# Usage: ITEMS_API_KEY=... smoke_test.sh BASE_URL COMMIT EXPECT
-#
-# EXPECT says how the environment answers a known work: "items" once the Lambda
-# has its upstreams' settings, "unconfigured" while it has none and answers 500.
+# Usage: ITEMS_API_KEY=... smoke_test.sh BASE_URL COMMIT
 set -euo pipefail
 
 base_url=${1:?base URL, e.g. https://api-stage.wellcomecollection.org/catalogue}
 commit=${2:?the full commit SHA that was deployed}
-expect=${3:?items or unconfigured}
 : "${ITEMS_API_KEY:?}"
-
-case "$expect" in
-items | unconfigured) ;;
-*)
-  echo "::error::EXPECT is '$expect', not items or unconfigured"
-  exit 2
-  ;;
-esac
 
 # Seconds between attempts. The function has updated by now, so this only
 # rides out a slow first start or a dropped request.
@@ -94,13 +82,12 @@ serves_known_work() {
   ' "$body" >/dev/null 2>&1
 }
 
-# Without its catalogue API settings the handler answers a known work with its
-# own 500. This fails once the environment serves items, so that it is moved to
-# "items" then.
-answers_unconfigured() {
-  get -H "x-api-key: $ITEMS_API_KEY" "$known_work_url"
+# Only the handler checks folioTenant, so its 400 shows the query string
+# reaches the Lambda.
+rejects_unknown_tenant() {
+  get -H "x-api-key: $ITEMS_API_KEY" "$known_work_url?folioTenant=not-a-tenant"
   description=$(field .description)
-  [ "$status" = 500 ] && [ "$description" = "Internal Server Error" ]
+  [ "$status" = 400 ] && [[ "$description" == "folioTenant:"* ]]
 }
 
 retry manifest_reports_commit ||
@@ -117,17 +104,15 @@ retry reaches_handler_with_key ||
   fail "items route with the key answered $status '$description', expected the handler's 404"
 echo "items route reaches the handler with the key"
 
-if [ "$expect" = items ]; then
-  retry serves_known_work ||
-    fail "items route for a known work answered $status '$description', expected an ItemsList with its items"
-  items=$(field .totalResults)
-  if [ "$(header cache-control)" = "no-store" ]; then
-    echo "::warning::items route served a known work's $items items degraded; see the Lambda's logs for the upstream that failed"
-  else
-    echo "items route serves a known work's $items items"
-  fi
+retry rejects_unknown_tenant ||
+  fail "items route with an unknown folioTenant answered $status '$description', expected the handler's 400"
+echo "items route passes its query string to the handler"
+
+retry serves_known_work ||
+  fail "items route for a known work answered $status '$description', expected an ItemsList with its items"
+items=$(field .totalResults)
+if [ "$(header cache-control)" = "no-store" ]; then
+  echo "::warning::items route served a known work's $items items degraded; see the Lambda's logs for the upstream that failed"
 else
-  retry answers_unconfigured ||
-    fail "items route for a known work answered $status '$description', not the unconfigured handler's 500. If this environment serves items now, run this with items"
-  echo "items route answers a known work with the unconfigured handler's 500"
+  echo "items route serves a known work's $items items"
 fi

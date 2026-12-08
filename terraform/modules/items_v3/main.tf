@@ -1,7 +1,3 @@
-locals {
-  environment = merge(var.environment_variables, local.folio_environment)
-}
-
 module "lambda" {
   source = "github.com/wellcomecollection/terraform-aws-lambda?ref=v1.3.0"
 
@@ -14,8 +10,10 @@ module "lambda" {
   timeout     = 10
   memory_size = 512
 
-  environment = length(local.environment) == 0 ? null : {
-    variables = local.environment
+  environment = {
+    variables = merge(var.environment_variables, {
+      FOLIO_SSM_PREFIX = local.folio_ssm_prefix
+    })
   }
 
   # The handler returns its own 500s, so this fires on crashes, timeouts and

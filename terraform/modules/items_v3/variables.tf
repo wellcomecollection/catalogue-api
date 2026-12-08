@@ -17,8 +17,3 @@ variable "environment_variables" {
   type    = map(string)
   default = {}
 }
-
-variable "folio_settings" {
-  type    = bool
-  default = false
-}

@@ -1,22 +1,27 @@
-"""Service wiring: the FOLIO and catalogue API clients, built from the environment.
+"""Service wiring: the FOLIO, catalogue API and content API clients.
 
-FOLIO follows the identity API's v2 settings (``OKAPI_URL``, ``OKAPI_TENANT``,
-``OKAPI_SECRET_PARAM``), where the parameter is a SecureString holding
-``{"username": ..., "password": ...}``. The catalogue API is ``CATALOGUE_API_URL``,
-with ``CATALOGUE_API_ELASTIC_CLUSTER`` naming its preview cluster until cutover.
-The content API, for venue opening times, is ``CONTENT_API_URL``.
+FOLIO has three tenants, prod, test and dev, and a request picks one with
+``folioTenant`` (prod by default). Each tenant's settings are SSM parameters under
+``FOLIO_SSM_PREFIX``: ``<tenant>/okapi_url``, ``<tenant>/okapi_tenant`` and the
+SecureString ``<tenant>/okapi_credentials``, holding
+``{"username": ..., "password": ...}``. They are read at runtime, the first time
+a container uses the tenant. The catalogue API is ``CATALOGUE_API_URL``, with
+``CATALOGUE_API_ELASTIC_CLUSTER`` naming its preview cluster until cutover. The
+content API, for venue opening times, is ``CONTENT_API_URL``.
 """
 
 import json
 import os
-from collections.abc import Callable
 from functools import cache
 from typing import Any
 
 from clients.catalogue_api import CatalogueApiClient
 from clients.content_api import ContentApiClient
 from folio_client import FolioClient
-from folio_client.client import CredentialsProvider
+
+FOLIO_TENANTS = ("prod", "test", "dev")
+DEFAULT_FOLIO_TENANT = "prod"
+FOLIO_SETTINGS = ("okapi_url", "okapi_tenant", "okapi_credentials")
 
 # One deadline for the whole request, under the Lambda's 10 and the gateway's 29
 # (README, Timeouts). Provisional: measured calls take about 100 ms.
@@ -27,35 +32,42 @@ CATALOGUE_API_TIMEOUT_SECONDS = 2.0
 CONTENT_API_TIMEOUT_SECONDS = 2.0
 
 
-def ssm_credentials(
-    param_name: str, ssm_client: Callable[[], Any] | None = None
-) -> CredentialsProvider:
-    """A credentials provider that reads the service account from SSM.
+def _ssm_client() -> Any:
+    import boto3
+    from botocore.config import Config
 
-    FolioClient keeps what it returns, so SSM is read once per container.
-    """
+    # Seconds, as the request has, not boto's default minute. with_retry doesn't
+    # know boto's errors, so boto retries once itself.
+    config = Config(
+        connect_timeout=2,
+        read_timeout=2,
+        retries={"mode": "standard", "total_max_attempts": 2},
+    )
+    return boto3.client("ssm", config=config)
 
-    def provide() -> tuple[str, str]:
-        if ssm_client is None:
-            import boto3
 
-            client = boto3.client("ssm")
-        else:
-            client = ssm_client()
-        value = client.get_parameter(Name=param_name, WithDecryption=True)
-        creds = json.loads(value["Parameter"]["Value"])
-        return creds["username"], creds["password"]
-
-    return provide
+def folio_settings(tenant: str, ssm: Any = None) -> dict[str, str]:
+    """The tenant's settings by name, in one SSM call."""
+    prefix = os.environ["FOLIO_SSM_PREFIX"].rstrip("/")
+    names = {f"{prefix}/{tenant}/{setting}": setting for setting in FOLIO_SETTINGS}
+    response = (ssm or _ssm_client()).get_parameters(
+        Names=list(names), WithDecryption=True
+    )
+    if response["InvalidParameters"]:
+        raise KeyError(f"FOLIO settings missing: {response['InvalidParameters']}")
+    return {names[p["Name"]]: p["Value"] for p in response["Parameters"]}
 
 
 @cache
-def folio_client() -> FolioClient:
-    """One client per container, so its token survives warm invocations."""
+def folio_client(tenant: str) -> FolioClient:
+    """One client per tenant per container, so its token survives warm invocations."""
+    settings = folio_settings(tenant)
+    credentials = json.loads(settings["okapi_credentials"])
     return FolioClient(
-        base_url=os.environ["OKAPI_URL"],
-        tenant=os.environ["OKAPI_TENANT"],
-        credentials_provider=ssm_credentials(os.environ["OKAPI_SECRET_PARAM"]),
+        base_url=settings["okapi_url"],
+        tenant=settings["okapi_tenant"],
+        username=credentials["username"],
+        password=credentials["password"],
         timeout=FOLIO_TIMEOUT_SECONDS,
     )
 

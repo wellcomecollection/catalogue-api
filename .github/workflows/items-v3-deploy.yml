@@ -75,7 +75,7 @@ jobs:
         env:
           DEPLOY_TAG: ${{ inputs.deploy_tag }}
           ITEMS_API_KEY: ${{ secrets.ITEMS_V3_SMOKE_TEST_KEY }}
-        run: items_v3/scripts/smoke_test.sh https://api-stage.wellcomecollection.org/catalogue "$DEPLOY_TAG" items
+        run: items_v3/scripts/smoke_test.sh https://api-stage.wellcomecollection.org/catalogue "$DEPLOY_TAG"
 
   deploy-items-v3-lambda-prod:
     runs-on: ubuntu-latest
@@ -110,5 +110,4 @@ jobs:
         env:
           DEPLOY_TAG: ${{ inputs.deploy_tag }}
           ITEMS_API_KEY: ${{ secrets.ITEMS_V3_SMOKE_TEST_KEY }}
-        # Unconfigured until prod has its settings (terraform/catalogue_api/items_v3.tf).
-        run: items_v3/scripts/smoke_test.sh https://api.wellcomecollection.org/catalogue "$DEPLOY_TAG" unconfigured
+        run: items_v3/scripts/smoke_test.sh https://api.wellcomecollection.org/catalogue "$DEPLOY_TAG"

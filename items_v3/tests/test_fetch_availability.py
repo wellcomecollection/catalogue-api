@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
+from structlog.testing import capture_logs
 
 from clients.catalogue_api import WorkNotFound
 from folio_client import FolioError
@@ -120,7 +121,7 @@ def fetch(fakes: Fakes, seconds: float = 5) -> Availability:
 
 def unconfigured() -> Any:
     # As runtime's factories do when a setting is missing.
-    raise KeyError("OKAPI_URL")
+    raise KeyError("FOLIO_SSM_PREFIX")
 
 
 def test_a_full_fetch(fakes: Fakes) -> None:
@@ -130,6 +131,34 @@ def test_a_full_fetch(fakes: Fakes) -> None:
     assert result.items.folio_states is not None
     assert set(result.items.folio_states) == {ITEM}
     assert result.opening_times == OPENING_TIMES
+
+
+@pytest.mark.parametrize(
+    ("records", "warned"), [([RECORD], False), ([], True)], ids=["all", "none"]
+)
+def test_items_the_tenant_does_not_return_are_logged(
+    fakes: Fakes, records: list[dict], warned: bool
+) -> None:
+    # As from a tenant whose ids differ from the index's: no error, just no match.
+    fakes.outcomes["items_and_holdings"] = [records]
+
+    with capture_logs() as logs:
+        result = fetch(fakes)
+
+    assert set(result.items.folio_states or {}) == (set() if warned else {ITEM})
+    not_found = [e for e in logs if e["event"] == "FOLIO items not found"]
+    assert not_found == (
+        [
+            {
+                "event": "FOLIO items not found",
+                "found": 0,
+                "of": 1,
+                "log_level": "warning",
+            }
+        ]
+        if warned
+        else []
+    )
 
 
 def test_opening_times_are_fetched_in_parallel_with_the_work(fakes: Fakes) -> None:
@@ -247,6 +276,28 @@ def test_a_hung_content_api_call_degrades_by_the_deadline(
     assert time.monotonic() - start < 1
     assert result.opening_times is None
     assert result.items.folio_states is not None
+
+
+def test_a_hung_folio_client_build_degrades_by_the_deadline(
+    fakes: Fakes, hang: Callable[[], None]
+) -> None:
+    # As a slow SSM read of the tenant's settings would.
+    def slow_client() -> Fakes:
+        hang()
+        return fakes
+
+    start = time.monotonic()
+    result = fetch_availability(
+        WORK_ID,
+        fakes,  # type: ignore[arg-type]
+        slow_client,  # type: ignore[arg-type]
+        lambda: fakes,  # type: ignore[arg-type, return-value]
+        Deadline(0.3),
+    )
+
+    assert time.monotonic() - start < 1
+    assert result.items.folio_states is None
+    assert result.opening_times == OPENING_TIMES
 
 
 def test_a_hung_catalogue_api_call_raises_by_the_deadline(
