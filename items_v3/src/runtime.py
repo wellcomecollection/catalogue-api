@@ -18,10 +18,13 @@ from clients.content_api import ContentApiClient
 from folio_client import FolioClient
 from folio_client.client import CredentialsProvider
 
-# Provisional per-call timeouts; the budget and retries are platform#6656.
-FOLIO_TIMEOUT_SECONDS = 5
-CATALOGUE_API_TIMEOUT_SECONDS = 5
-CONTENT_API_TIMEOUT_SECONDS = 5
+# One deadline for the whole request, under the Lambda's 10 and the gateway's 29
+# (README, Timeouts). Provisional: measured calls take about 100 ms.
+REQUEST_BUDGET_SECONDS = 5.0
+# Per call, so a hung one leaves time for a retry, or for the other calls.
+FOLIO_TIMEOUT_SECONDS = 2.0
+CATALOGUE_API_TIMEOUT_SECONDS = 2.0
+CONTENT_API_TIMEOUT_SECONDS = 2.0
 
 
 def ssm_credentials(

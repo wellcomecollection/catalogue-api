@@ -25,16 +25,17 @@ It is served at `api.wellcomecollection.org` and
 
 Two paths run in parallel:
 
-- **The availability path** makes three calls, each needing the one before
-  it. The first reads the work and all its items, physical and digital, from
-  the catalogue API, as v2 does. This is the data the response is built from,
-  and it carries the FOLIO ids the next two calls need: a `folio-instance` identifier
-  on the work and a `folio-item` identifier on each item FOLIO holds. The
-  second asks FOLIO for the current state of the items on those instances:
-  status, location and whether each is suppressed. The third asks for the
-  open requests against those items, which is how the service learns that
-  someone else holds an item. A work with no `folio-instance` identifier
-  makes no FOLIO calls.
+- **The availability path** makes three calls. The first reads the work and
+  all its items, physical and digital, from the catalogue API, as v2 does.
+  This is the data the response is built from, and it carries the FOLIO ids
+  the other two calls need: a `folio-instance` identifier on the work and a
+  `folio-item` identifier on each item FOLIO holds. The other two need only
+  the instance ids, so they run in parallel. One asks FOLIO for the current
+  state of the items on those instances: status, location and whether each is
+  suppressed. The other asks for the open requests on those instances, which
+  is how the service learns that someone else holds an item. A work with no
+  `folio-instance` identifier, or no item with a `folio-item` one, makes no
+  FOLIO calls.
 - **The opening times path** reads the opening times of the library and of
   deep store from the Content API, in one call. The call does not depend on
   the work, so it starts immediately and runs alongside the availability
@@ -57,7 +58,7 @@ The work is the one thing the response cannot do without. If the catalogue
 API cannot return it, the request fails with a `500`, as it does in v2. Every other
 upstream degrades in a set way.
 
-**FOLIO.** If either FOLIO call fails, the service
+**FOLIO.** If either FOLIO call fails, or runs out of time, the service
 returns the items as indexed, with the access conditions from the last
 indexing run and no `availableDates`, and sets `Cache-Control: no-store`.
 The body has the same shape as a full response, so the page still renders.
@@ -67,17 +68,25 @@ that: without `availableDates` the website does not let a request be
 confirmed, and shows an error message instead, as it does in v2.
 
 The client cannot tell a degraded response from a full one, so the service
-must make it visible. It logs a warning with the work id and the upstream
-that failed, and counts degraded responses in a metric separate from
-successful updates, with the failed upstream as a dimension. An outage
-should be visible on a dashboard.
+logs a warning with the work id, the upstream that failed and the error.
+Metrics and alarms on degraded responses are still to be decided.
 
-**The Content API.** If opening times cannot be read, no item carries
+**The Content API.** If opening times cannot be read in time, no item carries
 `availableDates`. The access conditions are still current, so the response
 is cached as normal.
 
-A `500` therefore means the work could not be read or the service itself
-failed.
+A `500` therefore means the work could not be read in time or the service
+itself failed. The FOLIO and Content API clients are built only when they are
+needed, so missing settings for either degrade like any other failure of that
+upstream, and a work with no FOLIO ids needs no FOLIO settings at all. The handler logs the exception and answers with the spec's
+error body, rather than raising and leaving the gateway to answer `502`.
+
+Each call is retried once if it fails in a way a second attempt might not:
+a `5xx`, a timeout or a lost connection. A `4xx`, or a body the service
+cannot read, would fail the same way again, so is not retried. Nor is a call
+with less than a second of the deadline left, since the retry could not
+finish in time. A FOLIO `401` is not counted: the client logs in again once,
+as before.
 
 ## Caching
 
@@ -103,13 +112,21 @@ before then and answer with what it has.
 
 One deadline covers both paths, since they run in parallel and there is
 no point in abandoning one while still waiting for another. Provisionally it
-is 5 seconds. When it passes, the service builds the response from whatever
+is 5 seconds, and each call also has its own timeout of 2 seconds, so a hung
+call leaves time for its retry or for the calls after it. The constants are
+in `src/runtime.py`. When it passes, the service builds the response from whatever
 has arrived: items whose availability has not come back keep their indexed
 access conditions without `availableDates` and the response carries
 `no-store`, opening times that have not come back leave every item without
 `availableDates`, and a work that has not come back fails the request
 with a `500`. The Lambda's own timeout must be a little longer than the
-deadline, or the function is terminated before it can answer.
+deadline, or the function is terminated before it can answer. It is 10
+seconds.
+
+The calls run in worker threads, and the service stops waiting for a thread
+at the deadline rather than stopping the thread, which Python cannot do. A
+call still running then is left to finish or time out on its own, and its
+result is thrown away.
 
 The figure is provisional. The calls on the availability path were measured
 from a laptop:
@@ -121,10 +138,12 @@ from a laptop:
   instances cost the same as a call for one.
 - FOLIO open requests: ten lookups for single items had a median of about
   95 ms, between 78 and 165 ms, and a call for five items took 127 ms. The
-  cost is per call, not per item.
+  cost is per call, not per item. These were by item id; the service now
+  queries by instance, which has not been timed.
 
-A warm request on the availability path therefore costs about 320 ms. A
-cold start adds the secret reads and a FOLIO login.
+The two FOLIO calls run in parallel, so a warm request on the availability
+path should cost about 230 ms. A cold start adds the secret read and a FOLIO
+login, which the two FOLIO calls share.
 
 ## Assumptions
 
@@ -180,9 +199,9 @@ which the catalogue API previews as `folio-testing`. Stage passes
 
 ## A work's items
 
-`work_items` in `src/items.py` is the availability path
+`fetch_availability` and `folio_states` in `src/items.py` are the availability path
 ([platform#6653](https://github.com/wellcomecollection/platform/issues/6653)).
-It returns every item on the work, in catalogue order, and the FOLIO state of
+They return every item on the work, in catalogue order, and the FOLIO state of
 each one with a `folio-item` identifier, keyed by FOLIO item UUID: the item as
 the `folio_inventory` package parses it, its location typed as the pipeline
 types it, and whether another reader has an open request on it. A record the
@@ -191,8 +210,9 @@ and skipped, so its items stay as indexed. A work the catalogue API does not
 return as visible makes no FOLIO
 calls. A `404` raises `WorkNotFound`, and a `410` or a `302` for a merged work,
 whose redirect is not followed, raises `WorkGone`, so the handler can answer
-`404` or `410` as v2 does. Timeouts, retries and degrading when a call fails are
-[platform#6656](https://github.com/wellcomecollection/platform/issues/6656).
+`404` or `410` as v2 does. Timeouts, retries and degrading when a call fails
+are described under [When an upstream fails](#when-an-upstream-fails) and
+[Timeouts](#timeouts).
 
 `src/runtime.py` builds the catalogue API client from `CATALOGUE_API_URL` and
 `CATALOGUE_API_ELASTIC_CLUSTER`, the preview cluster to read until cutover.
@@ -292,53 +312,46 @@ holdings and items of any number of instances in one call to
 indexes from, so the service sees items in the same shape the index was built
 from. It replaces the prototype's `items_for_instance`, which made two calls
 and returns a different shape, and so has a different name: the identity API's
-copy still uses the old one. `open_request_item_ids` is unchanged from the
-prototype, so that moving the client into a shared module later
-([platform#6652](https://github.com/wellcomecollection/platform/issues/6652))
-needs no change to its callers. The user and hold calls stay with the
-identity API's copy.
+copy still uses the old one. `held_item_ids` replaces the prototype's
+`open_request_item_ids`, and queries by instance where that queried by item
+(below). The user and hold calls stay with the identity API's copy.
 
 `src/runtime.py` builds one client per Lambda container from
 `OKAPI_URL`, `OKAPI_TENANT` and `OKAPI_SECRET_PARAM`, the same settings the
 identity API uses. The parameter is a SecureString holding the service
 account's `username` and `password`, read on the first login. The client keeps
 its token for the life of the container and logs in again once on a `401`.
+The service's two FOLIO calls run in parallel, so the first login is behind a
+lock: on a cold container they share one login rather than making one each.
 
-### Open requests on works with many items
+### Open requests by instance
 
-`open_request_item_ids` sends every item id in one GET query string, at about
-51 characters an item. It covers every FOLIO item on the work, across all of a
-merged work's instances. Vert.x, which OKAPI runs on, limits the request line
-to 4,096 bytes by default and answers a longer one with a `414`, so a work
-with more than about 75 items would fail on every request. Under the rules
-above, the service would always return a degraded response for those works.
-Instance `64125966-52e5-5a7f-9572-0bd80ea6980e`, a serial, has 61 items and a
-query of 3,094 characters. Whether Wellcome's FOLIO gateway keeps the Vert.x
-default has not been checked.
+`held_item_ids` asks for the open requests on the work's instances, with
+`instanceId==("<a>" or "<b>") and status==Open*`, and returns the ids of the
+items they are on. A title-level request with no item yet holds nothing, so
+is left out.
 
-There are two ways round it:
+The prototype asked by item id instead, at about 51 characters an item in
+the GET query string. Vert.x, which OKAPI runs on, limits the request line to
+4,096 bytes by default and answers a longer one with a `414`, so a work with
+more than about 75 items would have been degraded on every request. Instance
+`64125966-52e5-5a7f-9572-0bd80ea6980e`, a serial, has 61 items and a query of
+3,094 characters. By instance, the query has one id per FOLIO instance on the
+work, so its length does not grow with the items, and the call can run
+alongside `items_and_holdings` since it no longer waits for the item ids.
 
-- Query by the work's instances, with
-  `instanceId==("<a>" or "<b>") and status==Open*`, which is one call however
-  many items the work has. FOLIO requests have carried `instanceId` since
-  title-level requests were introduced, but that has not been checked against
-  our tenant. It changes the method's input from item ids to instance ids, so it
-  needs a new name.
-- Split the item ids into batches of around 50. This keeps the prototype's
-  method as it is, at the cost of one call per batch on large works.
-
-I think querying by instance is the better option, since it keeps the
-availability path at two FOLIO calls.
+FOLIO requests have carried `instanceId` since title-level requests were
+introduced, but the query has not been checked against our tenant.
 
 ## What is built so far
 
-`src/handler.py` is a skeleton. It answers the manifest, and it routes the
-items path without reading the index or FOLIO: a malformed work id is a `404`
-and any other is a `500`, so that nothing takes the skeleton's answer for a
-work with no items.
-
-The handler does not call `fetch_availability` or `updated_items` yet
-([platform#6961](https://github.com/wellcomecollection/platform/issues/6961)).
+`src/handler.py` answers the manifest and serves a work's items
+([platform#6961](https://github.com/wellcomecollection/platform/issues/6961)):
+it calls `fetch_availability`, passes the result to `updated_items` and returns
+the list as an `ItemsList`. A malformed or unknown work id is a `404` and a
+deleted or merged work a `410`, with v2's descriptions. The deadline, retries
+and degraded responses are as described above
+([platform#6656](https://github.com/wellcomecollection/platform/issues/6656)).
 
 CI builds the image from `lambda.Dockerfile` and publishes it on a merge to
 main, and then deploys it to the `items-v3-api-stage` Lambda. The same image
@@ -351,10 +364,17 @@ against the environment's public host. It fails the deploy unless the manifest
 reports the commit that was deployed, the items route refuses a request with
 no API key, and the same route with a key reaches the handler. The last check
 asks for a work id that cannot exist and expects the handler's `404`, so it
-does not depend on what the service reads. A fourth check is a placeholder:
-it asks for a work that has items and expects the skeleton's `500`. It fails
-on the first deploy of a handler that serves items, and is to be replaced
-then with a check of the response's shape. A failure on stage stops the
+does not depend on what the service reads. A fourth check asks for a work
+that has items, `a2239muq`, and depends on whether the environment has its
+settings, which the workflow passes as the script's third argument. With
+`items`, on stage, it expects an `ItemsList` whose `totalResults` matches its
+non-empty `results`. A degraded response passes, since its shape is the same
+and an upstream outage is not the deploy's fault, but the job logs a warning;
+stage degrades until it has FOLIO's credentials
+([platform#6962](https://github.com/wellcomecollection/platform/issues/6962)).
+With `unconfigured`, on production, which has no settings yet, it expects the
+handler's own `500`, and fails once production serves items so that the
+workflow is moved to `items`. A failure on stage stops the
 production deploy being offered. The key is the deploy's own, in the items
 usage plan, and reaches the job as a secret of its GitHub environment that
 `terraform/github` copies from Secrets Manager, so the stage job cannot read

@@ -14,8 +14,9 @@ from folio_inventory.models import FolioEnrichedItem
 
 from clients.catalogue_api import CatalogueApiClient, WorkGone, WorkNotFound
 from folio_client import FolioClient
-from items import work_items
-from models import FolioItemState, Items
+from items import fetch_availability
+from models import FolioItemState, Items, OpeningTimes
+from request_budget import Deadline
 
 WORK = "a2239muq"
 CLUSTER = "folio-testing"
@@ -110,6 +111,25 @@ def ok(body: Any) -> Any:
     return lambda *_: (200, body, {})
 
 
+class NoOpeningTimes:
+    def opening_times(self) -> OpeningTimes:
+        return {}
+
+
+def work_items(
+    work_id: str, catalogue: CatalogueApiClient, folio: FolioClient
+) -> Items:
+    """The availability path's items, with no content API to wait on."""
+    availability = fetch_availability(
+        work_id,
+        catalogue,
+        lambda: folio,
+        NoOpeningTimes,  # type: ignore[arg-type]
+        Deadline(5),
+    )
+    return availability.items
+
+
 @pytest.fixture
 def clients(
     catalogue_api: FakeCatalogueApi, okapi: FakeOkapi
@@ -161,8 +181,11 @@ def test_a_merged_work_with_physical_and_digital_items(
     )
     [iah] = okapi.calls_to(IAH)
     assert iah.body["instanceIds"] == [INSTANCE_A, INSTANCE_B]
+    # By instance, so the query's length doesn't grow with the work's items.
     [requests] = okapi.calls_to(REQUESTS)
-    assert NEW_IN_FOLIO not in requests.query
+    assert requests.query == (
+        f'(instanceId==("{INSTANCE_A}" or "{INSTANCE_B}") and status==Open*)'
+    )
     assert catalogue_api.requests == [
         (
             f"/works/{WORK}",
@@ -193,10 +216,10 @@ def test_a_work_with_no_items(
     clients: tuple[CatalogueApiClient, FolioClient],
 ) -> None:
     catalogue_api.works[WORK] = work_doc([identifier("folio-instance", INSTANCE_A)], [])
-    okapi.routes[IAH] = ok(record(INSTANCE_A, []))
 
     assert work_items(WORK, *clients) == Items(catalogue_items=[], folio_states={})
-    assert okapi.calls_to(REQUESTS) == []
+    # No catalogue item for FOLIO to update.
+    assert okapi.calls == []
 
 
 def test_an_unknown_work_is_not_found_and_calls_no_folio(
@@ -246,9 +269,9 @@ def test_a_rejected_record_leaves_its_items_as_indexed(
     okapi.routes[IAH] = ok(
         [{"instanceId": INSTANCE_A, "holdings": [], "items": [orphan]}]
     )
+    okapi.routes[REQUESTS] = ok({"requests": [], "totalRecords": 0})
 
     assert work_items(WORK, *clients).folio_states == {}
-    assert okapi.calls_to(REQUESTS) == []
 
 
 def test_a_bound_with_item_takes_its_hosts_location(
@@ -276,6 +299,7 @@ def test_a_bound_with_item_takes_its_hosts_location(
 
     states = work_items(WORK, *clients).folio_states
 
+    assert states is not None
     assert states[SUPPRESSED].location == ResolvedLocation(
         OPEN_SHELVES, "Medical collection"
     )

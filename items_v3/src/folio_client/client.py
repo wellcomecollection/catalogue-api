@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import ssl
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -64,7 +65,7 @@ class FolioClient:
         password: str | None = None,
         credentials_provider: CredentialsProvider | None = None,
         ssl_context: ssl.SSLContext | None = None,
-        timeout: int = 30,
+        timeout: float = 30,
     ):
         if not base_url or not tenant:
             raise ValueError("base_url and tenant are required")
@@ -76,6 +77,8 @@ class FolioClient:
         self._ssl_context = ssl_context
         self.timeout = timeout
         self._token: str | None = None
+        # Calls run in parallel, so the first ones mustn't each log in.
+        self._login_lock = threading.Lock()
 
     # --- authentication ---
 
@@ -151,7 +154,9 @@ class FolioClient:
     ) -> tuple[int, Any]:
         """Authenticated OKAPI request with lazy login and one 401 re-auth."""
         if self._token is None:
-            self.login()
+            with self._login_lock:
+                if self._token is None:
+                    self.login()
         # As identity's copy: queries can be long, and carry patron data there.
         log_path = path.split("?", 1)[0]
         logger.info("OKAPI %s %s", method, log_path)
@@ -190,14 +195,18 @@ class FolioClient:
 
     # --- mod-circulation (open requests on items) ---
 
-    def open_request_item_ids(self, item_ids: list[str]) -> set[str]:
-        """Subset of ``item_ids`` that already have an open request (hold). We
-        never queue holds, so any item with an open request is not requestable.
+    def held_item_ids(self, instance_ids: list[str]) -> set[str]:
+        """The items on ``instance_ids`` that have an open request (hold). We never
+        queue holds, so any item with an open request is not requestable.
+
+        By instance, so the query stays short however many items a work has: by
+        item id, one over about 75 items passes OKAPI's 4,096 byte request line.
+        A title-level request with no item yet holds nothing, so is left out.
         Raises rather than return a truncated set, which would miss held items."""
-        if not item_ids:
+        if not instance_ids:
             return set()
-        clause = " or ".join(_cql_string(i) for i in item_ids)
-        query = urllib.parse.quote(f"(itemId==({clause}) and status==Open*)")
+        clause = " or ".join(_cql_string(i) for i in instance_ids)
+        query = urllib.parse.quote(f"(instanceId==({clause}) and status==Open*)")
         status, data = self.request(
             "GET", f"/circulation/requests?query={query}&limit=1000"
         )

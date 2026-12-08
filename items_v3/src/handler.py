@@ -1,8 +1,5 @@
-"""API Gateway Lambda-proxy handler for the items v3 service.
-
-A skeleton: it routes the two paths in spec/openapi.yaml and answers the
-manifest. The items route reads nothing yet, so it has no items to return.
-"""
+"""API Gateway Lambda-proxy handler for the items v3 service, routing the two paths
+in spec/openapi.yaml."""
 
 import json
 import os
@@ -13,7 +10,12 @@ from typing import Any
 
 import structlog
 
+import runtime
+from clients.catalogue_api import WorkGone, WorkNotFound
+from items import fetch_availability
 from logger import setup_logging
+from request_budget import Deadline
+from update import updated_items
 
 setup_logging()
 logger = structlog.get_logger(__name__)
@@ -22,8 +24,13 @@ logger = structlog.get_logger(__name__)
 _ITEMS = "/v3/works/{workId}/items"
 _MANIFEST = "/management/items-v3/manifest"
 
-# As the WorkId parameter in the spec.
+# A canonical id.
 _WORK_ID = re.compile(r"[a-hjkmnp-z][a-hjkmnp-z2-9]{7}")
+
+# A full response; the edge clamps longer TTLs to this anyway (README, Caching).
+CACHE_CONTROL = "public, max-age=10"
+# Without FOLIO the access conditions may be stale, so not even the edge keeps them.
+DEGRADED_CACHE_CONTROL = "no-store"
 
 # Baked into the image by CI. "unknown" matches the other services' manifests.
 BUILD_COMMIT = os.environ.get("BUILD_COMMIT") or "unknown"
@@ -40,7 +47,12 @@ def handler(event: dict, context: Any = None) -> dict:
         work_id=work_id,
     )
     start_time = time.perf_counter()
-    response = _route(event.get("resource"), work_id)
+    try:
+        response = _route(event.get("resource"), work_id)
+    except Exception:
+        # The spec's 500, not the gateway's 502 for a Lambda that raised.
+        logger.exception("Request failed")
+        response = _error(500, "Internal Server Error", "Internal Server Error")
     logger.info(
         "Request completed",
         status=response.get("statusCode"),
@@ -59,10 +71,35 @@ def _route(resource: str | None, work_id: str | None) -> dict:
 
 def _items(work_id: str) -> dict:
     if not _WORK_ID.fullmatch(work_id):
-        return _error(404, "Not Found", f"Work not found for identifier {work_id}")
-    # A 500, not an empty list, so no caller takes the skeleton for a work
-    # with no items.
-    return _error(500, "Internal Server Error", "Items are not served yet")
+        return _not_found(work_id)
+    deadline = Deadline(runtime.REQUEST_BUDGET_SECONDS)
+    try:
+        availability = fetch_availability(
+            work_id,
+            runtime.catalogue_api_client(),
+            # Factories: a FOLIO or content API client that can't be built degrades.
+            runtime.folio_client,
+            runtime.content_api_client,
+            deadline,
+        )
+    except WorkNotFound:
+        return _not_found(work_id)
+    except WorkGone:
+        return _error(410, "Gone", "This work has been deleted")
+    items = updated_items(availability, datetime.now(UTC))
+    degraded = availability.items.folio_states is None
+    cache_control = DEGRADED_CACHE_CONTROL if degraded else CACHE_CONTROL
+    return {
+        "statusCode": 200,
+        "headers": {"Content-Type": "application/json", "Cache-Control": cache_control},
+        "body": json.dumps(
+            {"type": "ItemsList", "totalResults": len(items), "results": items}
+        ),
+    }
+
+
+def _not_found(work_id: str) -> dict:
+    return _error(404, "Not Found", f"Work not found for identifier {work_id}")
 
 
 def _manifest() -> dict:

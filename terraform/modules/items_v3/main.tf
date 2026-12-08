@@ -1,3 +1,7 @@
+locals {
+  environment = merge(var.environment_variables, local.folio_environment)
+}
+
 module "lambda" {
   source = "github.com/wellcomecollection/terraform-aws-lambda?ref=v1.3.0"
 
@@ -9,6 +13,10 @@ module "lambda" {
   # Above the service's five second request deadline (items_v3/README.md).
   timeout     = 10
   memory_size = 512
+
+  environment = length(local.environment) == 0 ? null : {
+    variables = local.environment
+  }
 
   # The handler returns its own 500s, so this fires on crashes, timeouts and
   # failures to start.

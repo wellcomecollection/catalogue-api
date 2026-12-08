@@ -1,7 +1,10 @@
 """A work's items from the catalogue API, with the live FOLIO state of those FOLIO
-holds, and the venues' opening times fetched alongside."""
+holds, and the venues' opening times fetched alongside, all within the request's
+budget (platform#6656)."""
 
-from concurrent.futures import ThreadPoolExecutor
+import contextvars
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any
 
 import structlog
@@ -16,9 +19,15 @@ from folio_inventory.models import (
 from clients.catalogue_api import CatalogueApiClient
 from clients.content_api import ContentApiClient
 from folio_client import FolioClient
-from models import Availability, FolioItemState, Items
+from models import Availability, FolioItemState, Items, OpeningTimes
+from request_budget import Deadline, wait, with_retry
 
 logger = structlog.get_logger(__name__)
+
+# Upstream names, for logs.
+CATALOGUE_API = "catalogue-api"
+FOLIO = "folio"
+CONTENT_API = "content-api"
 
 FOLIO_INSTANCE = "folio-instance"
 FOLIO_ITEM = "folio-item"
@@ -32,29 +41,48 @@ def identifier_values(record: dict[str, Any], identifier_type: str) -> list[str]
     ]
 
 
-def work_items(
-    work_id: str, catalogue: CatalogueApiClient, folio: FolioClient
-) -> Items:
-    """The work's items and the FOLIO state of each one FOLIO holds. A work that
-    isn't visible raises before any FOLIO call. A merged work can carry several
-    FOLIO instances, so they are all fetched together."""
-    catalogue_work = catalogue.visible_work(work_id)
-    catalogue_items: list[dict[str, Any]] = catalogue_work.get("items", [])
+def _submit[T](
+    pool: ThreadPoolExecutor, call: Callable[[], T], deadline: Deadline, upstream: str
+) -> Future[T]:
+    # In a copy of the context, so the thread's logs carry the request's work id.
+    context = contextvars.copy_context()
+    return pool.submit(context.run, with_retry, call, deadline, upstream)
 
+
+def folio_states(
+    catalogue_work: dict[str, Any],
+    folio_client: Callable[[], FolioClient],
+    pool: ThreadPoolExecutor,
+    deadline: Deadline,
+) -> dict[str, FolioItemState]:
+    """The FOLIO state of each catalogue item FOLIO holds. A merged work can carry
+    several FOLIO instances, so they are all fetched together. Both calls need only
+    the instance ids, so they run in parallel.
+
+    The client is built only once there is something to ask FOLIO, so a work with
+    no FOLIO ids needs no FOLIO settings, and missing settings degrade like any
+    other FOLIO failure."""
+    instance_ids = identifier_values(catalogue_work, FOLIO_INSTANCE)
     # Only items the index has: the update never adds an item FOLIO gained since.
     catalogue_item_uuids = {
         item_uuid
-        for item in catalogue_items
+        for item in catalogue_work.get("items", [])
         for item_uuid in identifier_values(item, FOLIO_ITEM)
     }
-    fetch = parse_inventory_records(
-        folio.items_and_holdings(identifier_values(catalogue_work, FOLIO_INSTANCE))
+    if not instance_ids or not catalogue_item_uuids:
+        return {}
+    folio = folio_client()
+
+    records = _submit(
+        pool, lambda: folio.items_and_holdings(instance_ids), deadline, FOLIO
     )
+    held = _submit(pool, lambda: folio.held_item_ids(instance_ids), deadline, FOLIO)
+
+    fetch = parse_inventory_records(wait(records, deadline))
     for rejected in fetch.rejected:
         # Its items keep their indexed state, as the pipeline keeps its last row.
         logger.warning(
             "Rejected FOLIO record",
-            work_id=work_id,
             instance_id=rejected.instance_id,
             reason=rejected.reason,
         )
@@ -68,23 +96,65 @@ def work_items(
             if item.id in catalogue_item_uuids:
                 found[item.id] = (item, locations.get(item.id))
 
-    held = folio.open_request_item_ids(list(found))
-    states = {
-        item_id: FolioItemState(item, location, held=item_id in held)
+    held_ids = wait(held, deadline)
+    return {
+        item_id: FolioItemState(item, location, held=item_id in held_ids)
         for item_id, (item, location) in found.items()
     }
-    return Items(catalogue_items, folio_states=states)
 
 
 def fetch_availability(
     work_id: str,
     catalogue: CatalogueApiClient,
-    folio: FolioClient,
-    content: ContentApiClient,
+    folio_client: Callable[[], FolioClient],
+    content_client: Callable[[], ContentApiClient],
+    deadline: Deadline,
 ) -> Availability:
-    """Opening times don't depend on the work, so they are fetched alongside the
-    catalogue and FOLIO calls rather than after them, as v2 does."""
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        opening_times = pool.submit(content.opening_times)
-        items = pool.submit(work_items, work_id, catalogue, folio)
-        return Availability(items=items.result(), opening_times=opening_times.result())
+    """The work's items, their FOLIO state and the opening times, by the deadline.
+
+    Opening times don't depend on the work, so they are fetched alongside the
+    catalogue and FOLIO calls rather than after them, as v2 does. The work is the
+    one thing the response can't do without, so a failure to read it raises, as
+    WorkNotFound or WorkGone where the handler answers 404 or 410. A FOLIO or
+    content API failure, or one that runs out of time, degrades instead. Their
+    clients are passed as factories so that includes failing to build them, as
+    when their settings are missing.
+    """
+    pool = ThreadPoolExecutor(max_workers=4)
+    try:
+        opening_times = _submit(
+            pool, lambda: content_client().opening_times(), deadline, CONTENT_API
+        )
+        work = _submit(
+            pool, lambda: catalogue.visible_work(work_id), deadline, CATALOGUE_API
+        )
+        catalogue_work = wait(work, deadline)
+
+        states: dict[str, FolioItemState] | None
+        try:
+            states = folio_states(catalogue_work, folio_client, pool, deadline)
+        except Exception as error:
+            _log_degraded(FOLIO, error)
+            states = None
+
+        times: OpeningTimes | None
+        try:
+            times = wait(opening_times, deadline)
+        except Exception as error:
+            _log_degraded(CONTENT_API, error)
+            times = None
+    finally:
+        # Don't wait for a call that ran out of time; its result is unused.
+        pool.shutdown(wait=False, cancel_futures=True)
+
+    items = Items(catalogue_work.get("items", []), folio_states=states)
+    return Availability(items=items, opening_times=times)
+
+
+def _log_degraded(upstream: str, error: Exception) -> None:
+    logger.warning(
+        "Upstream failed, response degraded",
+        upstream=upstream,
+        # A TimeoutError here is the deadline, not a call's own timeout.
+        error=repr(error),
+    )
