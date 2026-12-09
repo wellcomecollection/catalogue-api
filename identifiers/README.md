@@ -236,6 +236,41 @@ GET /identifiers/v1/by-source/axiell-guid/0002acb1-5945-4ffa-9b7f-2e5f226636e9?t
   → 200  {"canonicalId":"r5ky3c4e"}        # reverse round-trips to the same id
 ```
 
+## Selecting a registry per request
+
+Forward and reverse lookups take an optional `idDatabase` query parameter naming
+another registry to read instead of the default. The aliases come from the
+`IDENTIFIERS_EXTRA_DATABASES` environment variable, a JSON object of alias to
+`resource_arn`, `secret_arn` and optional `assume_role_arn`, set from
+`extra_registries` in `terraform/identifiers/main.tf`. An empty value reads the
+default, and an unknown alias is a `400`. Each alias's repository is built on its
+first request, so a broken alias fails only its own requests.
+
+Today `folio` reads the FOLIO pipeline's registry (`2026-10-20`), so the toggled
+FOLIO requesting and items flows can resolve `folio-item` UUIDs in production
+before the catalogue switches to FOLIO (wellcomecollection/platform#6658). If
+that registry is respun, point the alias at the new one in Terraform; no code
+changes.
+
+The registry needs its own `identifiers_api_read` user, created with
+`create_identifiers_api_user.sh` in catalogue-pipeline's `infrastructure/critical`.
+A restore from a production backup carries production's user and password, so
+re-run the script after every respin.
+
+### Removing the `folio` alias at the catalogue FOLIO switchover
+
+Once the production registry holds the FOLIO rows:
+
+1. Stop the requesting v2 and items v3 configuration sending `idDatabase=folio`.
+2. Remove `folio` from `extra_registries` in `terraform/identifiers/main.tf` and
+   apply. Requests still sending it then get a `400`.
+3. Drop the Identifiers API roles from the FOLIO registry's
+   `data_api_consumer_role_arns` in catalogue-pipeline's
+   `infrastructure/critical/rds_id_minter.tf`, which removes its read role and
+   credential.
+
+No code deploy is needed.
+
 ## Monitoring
 
 The gateway writes one JSON access log line per request to
@@ -406,6 +441,9 @@ returned identifiers, so it changes exactly when a returned alias is added.
 Revalidation is a cheap `304` until the returned set actually grows. The bare
 reverse lookup is immutable once minted, so it is cached hard (long TTL, no
 ETag); forward and `include=siblings` carry the mutable set (bounded TTL + ETag).
+A request with `idDatabase` gets the alias inside its ETag (`W/"folio:2-…"`), so a
+validator from one registry never revalidates against another, and a 300 second
+TTL on every lookup, since an aliased registry can be respun.
 
 ## Prototype defaults (chosen to run; **not** contract decisions)
 

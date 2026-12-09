@@ -22,6 +22,16 @@ variable "registry_secret_arn" {
   type = string
 }
 
+variable "extra_registries" {
+  type = map(object({
+    cluster_arn   = string
+    read_role_arn = string
+    secret_arn    = string
+  }))
+  default     = {}
+  description = "Registries a request can read instead of the default, keyed by idDatabase alias"
+}
+
 variable "lambda_error_alerts_topic_arn" {
   type        = string
   description = "SNS topic that routes Lambda error alarms to Slack via the monitoring stack"

@@ -96,7 +96,22 @@ class RdsDataRepository:
                                account. Unset uses the ambient credentials.
         Region comes from the standard boto3/AWS resolution (AWS_REGION etc.).
         """
-        assume_role_arn = os.environ.get("RDS_ASSUME_ROLE_ARN")
+        return cls.build(
+            resource_arn=os.environ["RDS_RESOURCE_ARN"],
+            secret_arn=os.environ["RDS_SECRET_ARN"],
+            assume_role_arn=os.environ.get("RDS_ASSUME_ROLE_ARN"),
+            database=os.environ.get("RDS_DATABASE", "identifiers"),
+        )
+
+    @classmethod
+    def build(
+        cls,
+        resource_arn: str,
+        secret_arn: str,
+        assume_role_arn: str | None = None,
+        database: str = "identifiers",
+    ) -> "RdsDataRepository":
+        """Construct for one registry, assuming ``assume_role_arn`` if given."""
         session = (
             _assumed_role_session(assume_role_arn)
             if assume_role_arn
@@ -104,9 +119,9 @@ class RdsDataRepository:
         )
         return cls(
             client=session.client("rds-data"),
-            resource_arn=os.environ["RDS_RESOURCE_ARN"],
-            secret_arn=os.environ["RDS_SECRET_ARN"],
-            database=os.environ.get("RDS_DATABASE", "identifiers"),
+            resource_arn=resource_arn,
+            secret_arn=secret_arn,
+            database=database,
         )
 
     # -- Repository protocol -------------------------------------------------
