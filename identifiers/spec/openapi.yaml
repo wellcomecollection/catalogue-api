@@ -312,7 +312,9 @@ components:
         Alias of a non-default id-minter registry to read instead of
         production, such as a pipeline's registry ahead of its switchover. The
         aliases are deployment configuration, not part of the contract; an
-        unknown alias is a 400. Omit it, or leave it empty, to read
+        unknown alias is a 400 on the lookups. The source-system list is the
+        same for every registry, so that route ignores it. Omit it, or leave
+        it empty, to read
         production. ETags carry the alias, so a validator from one registry
         never matches another, and every aliased response has a bounded TTL.
       schema:
