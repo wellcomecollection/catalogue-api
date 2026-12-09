@@ -186,6 +186,7 @@ def test_rds_aliases_come_from_the_environment(
     )
 
     factories = handler._extra_repo_factories()
+    assert factories is not None
     assert list(factories) == ["folio"]
     assert calls == []
     factories["folio"]()
@@ -204,17 +205,33 @@ def test_configured_keys_match_the_build_signature(
         '{"folio": {"resource_arn": "cluster", "secret_arn": "secret",'
         ' "assume_role_arn": "role"}}',
     )
-    factory = handler._extra_repo_factories()["folio"]
+    factories = handler._extra_repo_factories()
+    assert factories is not None
+    factory = factories["folio"]
     assert isinstance(factory, partial)
     inspect.signature(handler.RdsDataRepository.build).bind(**factory.keywords)
 
 
 @pytest.mark.parametrize("raw", ["not json", '["folio"]', '{"folio": "cluster"}'])
-def test_malformed_alias_config_leaves_only_the_default(
+def test_malformed_alias_config_is_reported_as_none(
     raw: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("IDENTIFIERS_EXTRA_DATABASES", raw)
-    assert handler._extra_repo_factories() == {}
+    assert handler._extra_repo_factories() is None
+
+
+def test_malformed_alias_config_fails_aliased_requests_as_ours(
+    invoke: Invoke, assert_contract: AssertContract, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(handler, "_extra_factories", None)
+    monkeypatch.setattr(handler, "_extra_services", {})
+    query = {"idDatabase": "folio"}
+    aliased = invoke(FORWARD, {"canonicalId": "ka345678"}, query=query)
+    assert_contract(aliased, "GET", FORWARD, 500, query=query)
+    assert body(aliased)["error"] == "internalServerError"
+
+    # The default registry keeps serving.
+    assert invoke(FORWARD, {"canonicalId": "ka345678"})["statusCode"] == 200
 
 
 @pytest.mark.usefixtures("builds")

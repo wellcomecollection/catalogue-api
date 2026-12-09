@@ -59,7 +59,8 @@ _service = IdentifiersService(_repo)
 ID_DATABASE_PARAM = "idDatabase"
 
 
-def _extra_repo_factories() -> dict[str, Callable[[], Repository]]:
+def _extra_repo_factories() -> dict[str, Callable[[], Repository]] | None:
+    """None when the config is malformed, so aliased requests fail as ours, not theirs."""
     try:
         config: dict[str, dict[str, str]] = json.loads(
             os.environ.get("IDENTIFIERS_EXTRA_DATABASES") or "{}"
@@ -68,8 +69,8 @@ def _extra_repo_factories() -> dict[str, Callable[[], Repository]]:
             raise ValueError("every alias must map to an object")
     except (ValueError, AttributeError):
         # Bad alias config must not take the default registry down with it.
-        logger.exception("Ignoring malformed IDENTIFIERS_EXTRA_DATABASES")
-        return {}
+        logger.exception("Malformed IDENTIFIERS_EXTRA_DATABASES")
+        return None
     if BACKEND != "rds":
         # Locally every alias reads the seeded store.
         return {alias: _build_repo for alias in config}
@@ -173,6 +174,9 @@ def _route(event: dict) -> dict:
 def _service_for(id_database: str | None) -> IdentifiersService:
     if id_database is None:
         return _service
+    if _extra_factories is None:
+        # A 500, so a broken deployment trips the alarm rather than blaming the caller.
+        raise RuntimeError("IDENTIFIERS_EXTRA_DATABASES is malformed")
     if id_database not in _extra_factories:
         raise BadRequest("badRequest", "idDatabase is not a known database alias")
     if id_database not in _extra_services:
@@ -196,7 +200,7 @@ def _scoped(result: LookupResult, id_database: str) -> LookupResult:
 
 def _loggable_alias(id_database: str | None) -> str | None:
     """Only configured aliases are logged, so a mistaken secret never is."""
-    if id_database is None or id_database in _extra_factories:
+    if id_database is None or id_database in (_extra_factories or {}):
         return id_database
     return "unknown"
 
