@@ -313,9 +313,10 @@ copy still uses the old one. `held_item_ids` replaces the prototype's
 `open_request_item_ids`, and queries by instance where that queried by item
 (below). The user and hold calls stay with the identity API's copy.
 
-`src/runtime.py` builds one client per tenant per Lambda container (below).
-The client keeps its token for the life of the container and logs in again
-once on a `401`. The service's two FOLIO calls run in parallel, so the first
+`src/runtime.py` keeps one client per tenant in each Lambda container, so its
+token is reused across warm invocations, and replaces it only when the
+tenant's settings change or FOLIO rejects its login (below). The client logs
+in again once on a `401`. The service's two FOLIO calls run in parallel, so the first
 login is behind a lock: on a cold container they share one login rather than
 making one each.
 
@@ -337,12 +338,26 @@ and `password` as JSON. They are shared by both environments and created by
 hand, since the AWS provider this stack is locked to has no write-only value
 and a managed SecureString would read the secret back into state. The Lambda
 is given the prefix as `FOLIO_SSM_PREFIX` and may read anything under it. The
-service reads a tenant's three parameters in one call the first time a
-container uses that tenant, inside the request's deadline, and keeps the
-client for the life of the container. A tenant without its parameters
-degrades like any other FOLIO failure. A changed value reaches a container
-that already has the client only when the container is replaced, so after
-changing one, redeploy or apply to get fresh containers.
+service reads a tenant's three parameters in one call, inside the request's
+deadline, and a tenant without them degrades like any other FOLIO failure.
+
+A changed value takes effect without a redeploy. A container reads a tenant's
+parameters on its first use of the tenant, and again when either of these
+happens:
+
+- **They are ten minutes old** (`FOLIO_SETTINGS_MAX_AGE_SECONDS`). This picks
+  up any change within ten minutes. If the values are unchanged, the container
+  keeps its client and token, so this costs one SSM call and no login.
+- **FOLIO rejects the login with a `4xx`.** This picks up new credentials on
+  the next request, which matters when the old password stops working before
+  the new one is in SSM. Until it is, every request for that tenant reads SSM
+  and tries to log in, and is degraded. A `5xx` or a timeout is FOLIO's own
+  trouble, so the settings are kept.
+
+If SSM can't be read when the parameters are ten minutes old, the container
+keeps using the client it has, logs a `FOLIO settings not reread` warning and
+tries SSM again on the next request. After a rejected login there is no
+working client to fall back on, so the request degrades.
 
 The index is built from prod. Where another tenant's instance or item ids
 differ, nothing fails, but those items are returned as indexed. When the
