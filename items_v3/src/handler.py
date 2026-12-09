@@ -40,6 +40,7 @@ STARTED_AT = datetime.now(UTC).isoformat().replace("+00:00", "Z")
 def handler(event: dict, context: Any = None) -> dict:
     request_context = event.get("requestContext") or {}
     work_id = (event.get("pathParameters") or {}).get("workId")
+    query = event.get("queryStringParameters") or {}
     structlog.contextvars.clear_contextvars()
     structlog.contextvars.bind_contextvars(
         gateway_request_id=request_context.get("requestId"),
@@ -48,7 +49,7 @@ def handler(event: dict, context: Any = None) -> dict:
     )
     start_time = time.perf_counter()
     try:
-        response = _route(event.get("resource"), work_id)
+        response = _route(event.get("resource"), work_id, query)
     except Exception:
         # The spec's 500, not the gateway's 502 for a Lambda that raised.
         logger.exception("Request failed")
@@ -61,15 +62,24 @@ def handler(event: dict, context: Any = None) -> dict:
     return response
 
 
-def _route(resource: str | None, work_id: str | None) -> dict:
+def _route(resource: str | None, work_id: str | None, query: dict[str, str]) -> dict:
     if resource == _MANIFEST:
         return _manifest()
     if resource != _ITEMS:
         return _error(404, "Not Found", "Page not found")
-    return _items(work_id or "")
+    return _items(work_id or "", query.get("folioTenant", runtime.DEFAULT_FOLIO_TENANT))
 
 
-def _items(work_id: str) -> dict:
+def _items(work_id: str, folio_tenant: str) -> dict:
+    if folio_tenant not in runtime.FOLIO_TENANTS:
+        # Not prod: a mistyped tenant shouldn't quietly read production.
+        allowed = ", ".join(f"'{tenant}'" for tenant in runtime.FOLIO_TENANTS)
+        return _error(
+            400,
+            "Bad Request",
+            f"folioTenant: '{folio_tenant}' is not a valid value. Please choose one of: [{allowed}]",
+        )
+    structlog.contextvars.bind_contextvars(folio_tenant=folio_tenant)
     if not _WORK_ID.fullmatch(work_id):
         return _not_found(work_id)
     deadline = Deadline(runtime.REQUEST_BUDGET_SECONDS)
@@ -78,7 +88,7 @@ def _items(work_id: str) -> dict:
             work_id,
             runtime.catalogue_api_client(),
             # Factories: a FOLIO or content API client that can't be built degrades.
-            runtime.folio_client,
+            lambda: runtime.folio_client(folio_tenant),
             runtime.content_api_client,
             deadline,
         )

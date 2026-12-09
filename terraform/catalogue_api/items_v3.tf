@@ -19,10 +19,6 @@ module "items_v3_stage" {
     CATALOGUE_API_ELASTIC_CLUSTER = "folio-testing"
     CONTENT_API_URL               = "https://content.api-stage.wellcomecollection.org/content/v0"
   }
-
-  # The values are set by hand (modules/items_v3/folio.tf, platform#6962). Until
-  # then the service degrades to the items as indexed.
-  folio_settings = true
 }
 
 module "items_v3_prod" {
@@ -30,6 +26,13 @@ module "items_v3_prod" {
 
   environment_name = "prod"
   image_uri        = data.aws_ecr_image.items_v3.image_uri
+
+  environment_variables = {
+    CATALOGUE_API_URL = "https://catalogue.api-prod.wellcomecollection.org/catalogue/v2"
+    # FOLIO works are only in the catalogue API's folio-testing preview until cutover.
+    CATALOGUE_API_ELASTIC_CLUSTER = "folio-testing"
+    CONTENT_API_URL               = "https://content.api-prod.wellcomecollection.org/content/v0"
+  }
 
   # Prod only, so testing on stage doesn't alert the shared Slack channel.
   error_alarm_topic_arn = local.lambda_error_alerts_topic_arn

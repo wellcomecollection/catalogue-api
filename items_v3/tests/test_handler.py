@@ -40,12 +40,16 @@ FOLIO_ITEM_ID = next(
 SHA = "0123456789abcdef0123456789abcdef01234567"
 
 
-def invoke(resource: str, work_id: str | None = None) -> dict[str, Any]:
+def invoke(
+    resource: str, work_id: str | None = None, query: dict[str, str] | None = None
+) -> dict[str, Any]:
     """Call the handler with a proxy event."""
     event = {
         "resource": resource,
         "httpMethod": "GET",
         "pathParameters": {"workId": work_id} if work_id is not None else None,
+        # The gateway sends null, not {}, when there is no query string.
+        "queryStringParameters": query,
     }
     return handler.handler(event)
 
@@ -108,7 +112,7 @@ def fetch_returning(
 def no_clients(monkeypatch: pytest.MonkeyPatch) -> None:
     # The fetch is faked, so the clients are never used; don't build them from env.
     for name in ("catalogue_api_client", "folio_client", "content_api_client"):
-        monkeypatch.setattr(handler.runtime, name, lambda: None)
+        monkeypatch.setattr(handler.runtime, name, lambda *args: None)
 
 
 @pytest.mark.usefixtures("no_clients")
@@ -197,6 +201,47 @@ def test_a_failure_to_read_the_work_is_the_spec_s_500(
     result = invoke(ITEMS, WORK_ID)
 
     assert result["statusCode"] == 500
+    assert_contract(openapi, result, items_path(WORK_ID))
+
+
+@pytest.mark.parametrize(
+    ("query", "tenant"),
+    [
+        (None, "prod"),
+        ({"folioTenant": "prod"}, "prod"),
+        ({"folioTenant": "test"}, "test"),
+        ({"folioTenant": "dev"}, "dev"),
+    ],
+    ids=["absent", "prod", "test", "dev"],
+)
+def test_folio_tenant_picks_the_folio_client(
+    monkeypatch: pytest.MonkeyPatch, query: dict[str, str] | None, tenant: str
+) -> None:
+    monkeypatch.setattr(handler.runtime, "catalogue_api_client", lambda: None)
+    monkeypatch.setattr(handler.runtime, "folio_client", lambda t: f"client for {t}")
+    factories: list[Any] = []
+
+    def fetch(
+        work_id: str, catalogue: Any, folio_client: Any, *rest: Any
+    ) -> Availability:
+        factories.append(folio_client)
+        return Availability(Items([], {}), opening_times=None)
+
+    monkeypatch.setattr(handler, "fetch_availability", fetch)
+
+    assert invoke(ITEMS, WORK_ID, query)["statusCode"] == 200
+    assert factories[0]() == f"client for {tenant}"
+
+
+@pytest.mark.parametrize("value", ["staging", "PROD", ""])
+def test_an_unknown_folio_tenant_is_400(openapi: OpenAPI, value: str) -> None:
+    result = invoke(ITEMS, WORK_ID, {"folioTenant": value})
+
+    assert result["statusCode"] == 400
+    assert json.loads(result["body"])["description"] == (
+        f"folioTenant: '{value}' is not a valid value. "
+        "Please choose one of: ['prod', 'test', 'dev']"
+    )
     assert_contract(openapi, result, items_path(WORK_ID))
 
 

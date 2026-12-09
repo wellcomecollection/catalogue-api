@@ -1,55 +1,28 @@
-# FOLIO settings (platform#6962), read only when a stage sets folio_settings.
+# FOLIO's tenants (platform#6962). A request picks prod, test or dev with
+# folioTenant, and the service reads that tenant's settings from SSM the first
+# time a container uses it: <tenant>/okapi_url, <tenant>/okapi_tenant and the
+# SecureString <tenant>/okapi_credentials, under this prefix. Created by hand,
+# not by Terraform: the AWS provider here has no write-only value, so a managed
+# SecureString would read the secret back into state. Shared by both
+# environments, since either can read any tenant.
 locals {
-  ssm_prefix = "/catalogue_api/items_v3/${var.environment_name}"
-
-  placeholder = "unset"
-
-  # Not secret, but not known to Terraform either. Set by hand after the first
-  # apply, then apply again so the Lambda's settings pick them up.
-  folio_parameters = var.folio_settings ? toset(["okapi_url", "okapi_tenant"]) : toset([])
-
-  # The service account, a SecureString holding {"username": ..., "password": ...}.
-  # Created by hand, not by Terraform: the AWS provider here has no write-only
-  # value, so a managed parameter would read the secret back into state.
-  okapi_credentials_name = "${local.ssm_prefix}/okapi_credentials"
-
-  folio_environment = var.folio_settings ? {
-    OKAPI_URL          = nonsensitive(aws_ssm_parameter.folio["okapi_url"].value)
-    OKAPI_TENANT       = nonsensitive(aws_ssm_parameter.folio["okapi_tenant"].value)
-    OKAPI_SECRET_PARAM = local.okapi_credentials_name
-  } : {}
-}
-
-resource "aws_ssm_parameter" "folio" {
-  for_each = local.folio_parameters
-
-  name  = "${local.ssm_prefix}/${each.key}"
-  type  = "String"
-  value = local.placeholder
-
-  lifecycle {
-    ignore_changes = [value]
-  }
+  folio_ssm_prefix = "/catalogue_api/items_v3/folio"
 }
 
 data "aws_caller_identity" "current" {}
 
 data "aws_region" "current" {}
 
-data "aws_iam_policy_document" "read_okapi_credentials" {
-  count = var.folio_settings ? 1 : 0
-
+data "aws_iam_policy_document" "read_folio_settings" {
   statement {
-    actions = ["ssm:GetParameter"]
+    actions = ["ssm:GetParameters"]
     resources = [
-      "arn:aws:ssm:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:parameter${local.okapi_credentials_name}",
+      "arn:aws:ssm:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:parameter${local.folio_ssm_prefix}/*",
     ]
   }
 }
 
-resource "aws_iam_role_policy" "read_okapi_credentials" {
-  count = var.folio_settings ? 1 : 0
-
+resource "aws_iam_role_policy" "read_folio_settings" {
   role   = module.lambda.lambda_role.name
-  policy = data.aws_iam_policy_document.read_okapi_credentials[0].json
+  policy = data.aws_iam_policy_document.read_folio_settings.json
 }

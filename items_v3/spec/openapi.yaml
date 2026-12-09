@@ -46,6 +46,7 @@ paths:
         - ApiKey: []
       parameters:
         - $ref: "#/components/parameters/WorkId"
+        - $ref: "#/components/parameters/FolioTenant"
       responses:
         "200":
           description: >-
@@ -59,6 +60,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ItemsList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "403":
           $ref: "#/components/responses/Forbidden"
         "404":
@@ -117,6 +120,19 @@ components:
         type: string
         pattern: "^[a-hjkmnp-z][a-hjkmnp-z2-9]{7}$"
       example: a2239muq
+    FolioTenant:
+      name: folioTenant
+      in: query
+      required: false
+      description: >-
+        Internal, for checking the service against FOLIO's test and dev
+        tenants. The tenant whose availability the response carries; `prod`
+        when absent. The catalogue index is the same whichever is chosen, so
+        items another tenant doesn't know are returned as indexed.
+      schema:
+        type: string
+        enum: [prod, test, dev]
+        default: prod
 
   headers:
     CacheControl:
@@ -130,6 +146,12 @@ components:
           - no-store
 
   responses:
+    BadRequest:
+      description: A query parameter has a value the service doesn't accept.
+      content:
+        application/json:
+          schema:
+            $ref: "../../reference/catalogue.yaml#/components/schemas/Error"
     Forbidden:
       description: The request carried no valid API key.
       content:

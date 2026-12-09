@@ -71,7 +71,7 @@ def folio_states(
     }
     if not instance_ids or not catalogue_item_uuids:
         return {}
-    folio = folio_client()
+    folio = wait(_submit(pool, folio_client, deadline, FOLIO), deadline)
 
     records = _submit(
         pool, lambda: folio.items_and_holdings(instance_ids), deadline, FOLIO
@@ -96,6 +96,12 @@ def folio_states(
             if item.id in catalogue_item_uuids:
                 found[item.id] = (item, locations.get(item.id))
 
+    # Unmatched items are returned as indexed without an error, e.g. from a tenant
+    # whose ids differ from the index's.
+    if len(found) < len(catalogue_item_uuids):
+        logger.warning(
+            "FOLIO items not found", found=len(found), of=len(catalogue_item_uuids)
+        )
     held_ids = wait(held, deadline)
     return {
         item_id: FolioItemState(item, location, held=item_id in held_ids)
