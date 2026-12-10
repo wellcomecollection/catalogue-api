@@ -36,6 +36,42 @@ jobs:
         with:
           folder: items_v3
 
+  # Compares git tree hashes, so any change under the package (Python, CSVs,
+  # tests) counts, and a pin to a commit off main is caught too.
+  check-folio-inventory-pin:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: items_v3
+      - name: Check the folio_inventory pin matches catalogue-pipeline main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rev=$(sed -nE 's/^folio-inventory = .* rev = "([0-9a-f]{40})".*/\1/p' items_v3/pyproject.toml)
+          if [ -z "$rev" ]; then
+            echo "::error::Could not find the folio-inventory rev in items_v3/pyproject.toml"
+            exit 1
+          fi
+
+          tree_at() {
+            gh api "repos/wellcomecollection/catalogue-pipeline/contents/catalogue_graph/packages?ref=$1" \
+              --jq '.[] | select(.name == "folio_inventory") | .sha'
+          }
+          pinned=$(tree_at "$rev")
+          latest=$(tree_at main)
+          if [ -z "$pinned" ] || [ -z "$latest" ]; then
+            echo "::error::Could not read the folio_inventory tree at $rev or main"
+            exit 1
+          fi
+
+          if [ "$pinned" != "$latest" ]; then
+            echo "::error::items_v3 pins folio_inventory at $rev, which differs from catalogue-pipeline main. Merge the auto-sync/folio-inventory PR, or bump the rev. https://github.com/wellcomecollection/catalogue-pipeline/compare/$rev...main"
+            exit 1
+          fi
+          echo "folio_inventory tree $pinned matches main"
+
   check-spec:
     runs-on: ubuntu-latest
     steps:
