@@ -20,7 +20,7 @@ RUN pip install --no-cache-dir uv==0.13.7
 # Install dependencies before the source, so the layer survives source changes.
 # --locked fails the build if uv.lock is out of date with pyproject.toml.
 RUN uv export --locked --no-default-groups --no-emit-project -o requirements.txt \
-    && uv pip install --system -r requirements.txt
+    && uv pip install --system --no-cache -r requirements.txt
 
 # Copy application source code. `core` and `adapters` are imported as top-level
 # modules, so the contents of src/ go directly into the task root.
