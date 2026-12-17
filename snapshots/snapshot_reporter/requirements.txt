@@ -25,7 +25,7 @@ httpx==0.28.1
     # via -r requirements.in
 humanize==4.16.0
     # via -r requirements.in
-idna==2.10
+idna==3.22
     # via
     #   anyio
     #   httpx
